@@ -1,0 +1,747 @@
+# AI-Ops Incident Automation Project Roadmap
+
+## Project Intent
+
+This project builds an AI-assisted incident automation system for application operations. The system connects to a GitHub repository and a Loki-compatible log source, detects production-like errors, uses an agent to inspect the related codebase, and produces structured incident analysis that can be surfaced in Slack, a ticketing platform, and a desktop web dashboard.
+
+The target product experience is:
+
+- A user configures a repository connection from the UI.
+- A user configures a Loki/Grafana log source from the UI.
+- The backend keeps repository context available for analysis.
+- Errors from the log source trigger an incident workflow.
+- An agent receives the relevant logs, navigates the repository, gathers evidence, and returns a structured analysis.
+- Slack notifications and tickets are created automatically.
+- The Nuxt dashboard shows incident state, summaries, severity, links, and operational metrics in a desktop browser.
+
+The intended final architecture is a browser-based, serverless, and managed-agent system:
+
+```text
+Nuxt/Vue TypeScript static dashboard on Cloudflare Pages
+  -> API Gateway
+      -> FastAPI backend wrapped with Mangum and deployed on AWS Lambda
+          -> SQLite locally, managed database later
+          -> SQS for asynchronous jobs
+          -> GitHub connection and repo sync endpoints
+          -> Loki connection and incident trigger endpoints
+          -> Slack and ticketing integration endpoints
+          -> Incident dashboard APIs
+              -> AWS AgentCore runtime
+                  -> repository workspace mounted from Amazon EFS or S3 Files
+                  -> guarded tools for code navigation and analysis
+                  -> structured incident output
+```
+
+## Current Project Status
+
+Phase 1, Phase 2, Phase 3, and Phase 4 are complete.
+
+The project has a controlled demo application at `demo_order_service/`. The demo app can emit normal logs and intentionally injected error messages. These logs are already shipped through Grafana Alloy to Grafana Cloud Loki, which gives the project a stable and repeatable incident signal for development and testing.
+
+The project also now has a backend control plane under `ai-ops-incident-automation-app/backend/`. The backend runs locally with FastAPI, uses SQLite for persistence, creates required runtime directories, defines the core database models, exposes connection/job/incident APIs, includes queue adapters with typed message contracts, syncs repositories into local snapshots, safely inspects repository snapshots, queries Grafana Cloud Loki, detects incidents from Loki logs, stores raw log evidence, deduplicates incidents by fingerprint, and queues analysis jobs for new incidents.
+
+The next priority is Phase 5: local agent runtime and structured analysis. Phase 5 should consume the Phase 4 incident records and `runtime/incidents/{incident_id}/logs.json` evidence, inspect the synced repository snapshot through guarded tools, and produce structured root-cause analysis for each queued `incident_analysis` job.
+
+Local development should continue proving the full behavior using:
+
+- FastAPI running with `uvicorn`.
+- SQLite as the local database.
+- SQS as the production-like queue, with `LOCAL_MODE=on` available for local development without AWS access.
+- Local filesystem storage under `ai-ops-incident-automation-app/backend/runtime` for cloned repositories and analysis workspaces.
+- Grafana Cloud Loki for log ingestion and querying, with the backend kept compatible with other Loki endpoints later.
+- A local agent runtime behind the same interface that will later call AWS AgentCore.
+- Fake or development-mode Slack and ticketing endpoints until real integrations are ready.
+- Nuxt/Vue TypeScript desktop dashboard served locally during development and later statically from Cloudflare Pages.
+
+## Architecture Principles
+
+- Keep FastAPI as the control plane. It should own configuration, API endpoints, job creation, status, persistence, and integration calls.
+- Keep analysis work asynchronous. Repository cloning, code indexing, log analysis, and agent runs should not happen inside normal request/response paths.
+- Use SQS for job handoff early so the local architecture resembles production.
+- Keep the agent behind a small runtime interface so local and AWS AgentCore execution can be swapped without changing core backend behavior.
+- Treat repository workspaces as immutable snapshots by commit where possible.
+- Store secrets outside application code. Use `.env` locally and AWS Secrets Manager in deployment.
+- Force structured agent output with citations to logs and code files.
+- Build analysis-only first. Automated remediation or PR generation can come later after the root-cause workflow is reliable.
+
+## Target System Components
+
+- Demo order service in `demo_order_service/`.
+- Loki-compatible log source, using the already verified Grafana Cloud Loki setup first and keeping local/self-hosted Loki possible later.
+- FastAPI backend.
+- Mangum wrapper for Lambda deployment.
+- SQLite for local development.
+- Managed database later, likely PostgreSQL or another AWS-managed option.
+- SQS for asynchronous queueing.
+- Repository storage:
+  - Local filesystem during development.
+  - Amazon EFS or S3 Files for AWS AgentCore access later.
+  - S3 for durable snapshots and artifacts if needed.
+- Agent runtime abstraction:
+  - `LocalAgentRuntime` during development.
+  - `AWSAgentCoreRuntime` during deployment.
+- Slack integration.
+- Ticketing integration.
+- Nuxt/Vue TypeScript desktop web frontend.
+- Cloudflare Pages static frontend hosting.
+- Incident dashboard APIs.
+- Optional observability for LLM and agent traces.
+
+## Phase 1: Demo Test Repository And Production-Like Logs
+
+**Status: Complete**
+
+Create a controlled test application that can reliably produce realistic logs and known error scenarios.
+
+### Goals
+
+- Build a FastAPI demo order service with realistic production-like structure.
+- Model normal business flows for users, products, orders, simulated payments, and background reconciliation.
+- Emit structured JSON logs to stdout and to a local log file.
+- Include request and trace correlation in logs.
+- Define and implement canonical error categories:
+  - Runtime exception.
+  - Database connection failure.
+  - Database slow query.
+  - Validation error.
+  - Inventory mismatch.
+  - Payment timeout.
+  - Payment declined.
+  - Configuration error.
+  - Background job failure.
+- Add explicit `/test/errors/*` endpoints for controlled failure injection.
+- Add a Python traffic generator that can produce finite or continuous mixes of normal and error traffic.
+- Add a lightweight React/Vite control UI for manual normal-flow and error-flow testing.
+- Configure Grafana Alloy to tail the local structured log file and ship logs to Grafana Cloud Loki.
+- Verify that logs are visible and queryable in Grafana Cloud Explore.
+
+### Expected Outcome
+
+The test app runs locally, but its logs are available through Grafana Cloud Loki. This becomes the stable test source for later backend and RAG work.
+
+### Notes
+
+Grafana Cloud Loki is the selected Phase 1 and Phase 4 logging destination. Grafana Alloy is used locally to ship logs from `demo_order_service/backend/logs/demo-order-service.log` to Grafana Cloud Loki. The synthetic log generation approach is based on controlled failure injection through real application code paths, not merely fake log lines.
+
+### Completed Outcome
+
+Phase 1 produced a runnable local demo order service with normal API flows, structured JSON logging, controlled error injection endpoints, a background reconciliation job, a continuous traffic generator, a manual React/Vite control UI, and Grafana Alloy log shipping.
+
+Logs from the local demo service have been verified in Grafana Cloud Loki through Grafana Explore. The project is now ready to move into Phase 2, where the repository knowledge base, RAG evaluation, log retrieval, and AI-assisted root cause analysis can be built against this stable test signal.
+
+## Phase 2: Local Backend Control Plane
+
+**Status: Complete**
+
+Build the backend locally without AWS deployment. This phase establishes the API shape, persistence model, job model, and local execution flow.
+
+### Goals
+
+- Create the main FastAPI backend.
+- Run it locally with `uvicorn`.
+- Add SQLite persistence for local development.
+- Define data models for:
+  - repository connections
+  - log source connections
+  - incident records
+  - job records
+  - agent run records
+  - Slack/ticket delivery records
+- Add SQS-backed queueing for asynchronous work.
+- Add a local filesystem workspace for repositories and incident artifacts.
+- Add a clean configuration layer using `.env`.
+- Add health, readiness, and version endpoints.
+
+### Local Runtime Shape
+
+```text
+Nuxt dashboard or API client
+  -> local FastAPI backend on localhost
+      -> SQLite
+      -> SQS queue
+      -> local runtime/repos
+      -> local runtime/incidents
+```
+
+### Required Backend Endpoints
+
+- `POST /api/v1/connections/github`
+- `GET /api/v1/connections/github`
+- `GET /api/v1/connections/github/{connection_id}`
+- `POST /api/v1/connections/loki`
+- `GET /api/v1/connections/loki`
+- `GET /api/v1/connections/loki/{connection_id}`
+- `POST /api/v1/repos/{repo_id}/sync`
+- `GET /api/v1/repos/{repo_id}/sync-jobs/{job_id}`
+- `POST /api/v1/incidents/manual-trigger`
+- `GET /api/v1/incidents`
+- `GET /api/v1/incidents/{incident_id}`
+- `GET /api/v1/jobs/{job_id}`
+
+### Expected Outcome
+
+The backend can run locally, store configuration in SQLite, enqueue work through SQS, and track repository sync or incident jobs through API calls.
+
+### Completed Outcome
+
+Phase 2 produced a dedicated backend in `ai-ops-incident-automation-app/backend/` with:
+
+- FastAPI application skeleton and local `uvicorn` run path.
+- Environment-based configuration through `.env`.
+- Runtime directory management for `runtime/repos`, `runtime/incidents`, and `runtime/tmp`.
+- SQLite database initialization at `runtime/backend.sqlite3`.
+- SQLAlchemy models for repository connections, log source connections, jobs, incidents, agent runs, and delivery records.
+- Pydantic schemas for common responses, connections, jobs, and incidents.
+- GitHub and Loki connection create/list/detail APIs.
+- SQS adapter and typed queue messages for `repo.sync.requested` and `incident.analysis.requested`.
+- Job service for queued job creation, status transitions, and SQS message ID storage.
+- Repository sync job API that queues sync work without cloning yet.
+- Manual incident trigger API that creates incidents and queues analysis work without Loki querying or agent execution.
+- Incident list/detail APIs and job detail API.
+- Local usage documentation in `ai-ops-incident-automation-app/backend/README.md`.
+- Backend test suite in `ai-ops-incident-automation-app/backend/tests/`.
+
+Verification:
+
+```text
+11 passed in 0.47s
+```
+
+## Phase 3: Local Repository Sync And Workspace Management
+
+**Status: Complete**
+
+Build the repository connection and local clone flow. This phase replaces the future EFS mount with a local directory while preserving the same workspace contract.
+
+### Goals
+
+- Connect to a GitHub repository.
+- Clone or fetch the repository into a local workspace.
+- Store repo metadata:
+  - owner
+  - repo name
+  - branch
+  - commit SHA
+  - local path
+  - sync status
+  - last sync time
+- Create immutable commit-based snapshots where practical.
+- Keep writable analysis files separate from the repo snapshot.
+- Add basic repository inspection tools:
+  - list files
+  - read file
+  - search text
+  - inspect package/config files
+- Add guardrails around path traversal and workspace access.
+
+### Local Filesystem Layout
+
+```text
+runtime/
+  repos/
+    {repo_id}/
+      snapshots/
+        {commit_sha}/
+      current -> snapshots/{commit_sha}
+  incidents/
+    {incident_id}/
+      logs.json
+      analysis.json
+      evidence.json
+```
+
+### Expected Outcome
+
+The backend can sync the demo repository into a local workspace and expose safe code-navigation utilities for later agent use.
+
+### Completed Outcome
+
+Phase 3 produced a working local repository sync and inspection layer in `ai-ops-incident-automation-app/backend/` with:
+
+- `LOCAL_MODE=on` support so local development can create queued jobs without sending messages to a real SQS queue.
+- Repository snapshot persistence through a `repository_snapshots` table and service layer.
+- Local workspace management under `backend/runtime/repos/{repo_id}` with `work`, immutable `snapshots/{commit_sha}`, and `current` pointing to the latest synced snapshot.
+- Git clone, fetch, branch checkout, commit resolution, and snapshot export behavior that excludes `.git` internals.
+- A local repository sync worker that processes queued sync jobs and records job success or failure.
+- Guardrails for path traversal, binary reads, file-size limits, and bounded search behavior.
+- Repository inspection utilities for listing files, reading files, searching text, and inspecting project metadata/config files.
+- Read-only repository inspection API endpoints under `/api/v1/repos/{repo_id}/snapshots/{snapshot_ref}`.
+- A local Python testing notebook at `backend/local_testing.ipynb` for repository sync, inspection endpoints, SQLite inspection, and guarded local cleanup.
+- Focused backend tests covering snapshot persistence, workspace paths, git client behavior, sync service behavior, local worker behavior, queue local mode, guardrails, inspection utilities, and inspection APIs.
+
+Verification:
+
+```text
+101 passed
+```
+
+## Phase 4: Grafana Cloud Loki Integration And Incident Detection
+
+**Status: Complete**
+
+Connect the backend to the existing Grafana Cloud Loki endpoint and prove that application logs from `demo_order_service/` can create incident records.
+
+### Goals
+
+- Use the existing Grafana Cloud Loki endpoint for development testing.
+- Verify the existing demo order service Grafana Alloy setup is present and usable.
+- Add Loki connection configuration in the backend.
+- Add a Loki query client.
+- Support bounded time-window queries.
+- Add a Loki-backed incident detection API while preserving the manual placeholder trigger.
+- Add polling-based detection for local development.
+- Add deduplication by incident fingerprint.
+- Store the raw log evidence attached to each incident.
+
+### Detection Strategy For Local Development
+
+Use polling first because it is simple and testable:
+
+```text
+scheduled poll or manual trigger
+  -> query Grafana Cloud Loki for candidate logs
+  -> normalize log records
+  -> fingerprint incident
+  -> create or update incident
+  -> enqueue analysis job
+```
+
+Later, production can use Grafana alert webhooks or EventBridge-style triggers.
+
+### Expected Outcome
+
+Injecting an intentional error in `demo_order_service/` produces logs in Grafana Cloud Loki through the existing Alloy setup, and the backend can turn those logs into a tracked incident.
+
+### Completed Outcome
+
+Phase 4 connected the backend to Grafana Cloud Loki and implemented the local incident detection loop:
+
+- Backend Loki query configuration for credentials, bounded windows, timeouts, default limits, and evidence retention.
+- A typed Loki query client for `/loki/api/v1/query_range` with Grafana Cloud basic auth, nanosecond timestamp conversion, response parsing, and clear failure errors.
+- Generic log normalization for JSON, logfmt-style, and plain-text logs while preserving raw Loki labels and raw records.
+- Deterministic incident fingerprinting that ignores volatile values such as timestamps, request IDs, trace IDs, UUIDs, long numeric IDs, IPs, and URL query strings.
+- Incident evidence storage at `backend/runtime/incidents/{incident_id}/logs.json`.
+- Incident detection service with `query_only` and `query_plus_heuristics` modes.
+- Deduplication so repeated matching logs update existing incidents instead of creating duplicates.
+- New `POST /api/v1/incidents/detect/loki` API for bounded Loki-backed detection.
+- Local `app.workers.loki_poll_worker` for one-shot or looped polling during development.
+- `LOCAL_MODE=on` support so incident analysis jobs receive synthetic local queue message IDs without AWS SQS.
+- `backend/local_testing.ipynb` workflow for repo connection, Loki connection, repo sync, manual sync processing, Loki probing, detection API calls, DB inspection, and evidence inspection.
+- Focused tests for Loki client behavior, normalization, fingerprinting, detection service, evidence storage, detection API, polling worker, queue local mode, and previous Phase 2/3 behavior.
+
+Verification:
+
+```text
+184 passed
+```
+
+Phase 4 intentionally does not perform root-cause analysis. Incidents currently contain detection-level fields and raw log evidence. Phase 5 will consume those artifacts.
+
+## Phase 5: Local Agent Runtime And Structured Analysis
+
+**Status: Next**
+
+Build the first local agent analysis loop using the PydanticAI framework. The goal is not full autonomy; the goal is reliable, typed, evidence-backed incident analysis over Loki log evidence and read-only repository snapshots.
+
+Phase 5 should turn the Phase 4 detection output into root-cause analysis. The backend already creates queued `incident_analysis` jobs, stores incidents in SQLite, stores raw evidence at `runtime/incidents/{incident_id}/logs.json`, and keeps synced repository snapshots under `runtime/repos/{repo_id}/snapshots/{commit_sha}`. Phase 5 should consume those existing artifacts rather than changing the detection flow.
+
+### Goals
+
+- Define the `AgentRuntime` interface.
+- Implement `LocalAgentRuntime` backed by PydanticAI.
+- Define Pydantic models for the agent input, evidence records, tool results, and required structured analysis output.
+- Process queued `incident_analysis` jobs locally.
+- Create an `AgentRun` record for each attempted analysis.
+- Load and validate:
+  - incident logs
+  - incident metadata
+  - repository connection metadata
+  - latest successful repository snapshot
+  - limited repo metadata
+- Expose guarded PydanticAI tools for repository inspection:
+  - list repository files
+  - read repository file
+  - search repository text
+  - inspect package/config metadata
+- Require PydanticAI structured output that matches the analysis contract.
+- Require evidence references to specific log records and code paths.
+- Store analysis output in SQLite and in `runtime/incidents/{incident_id}/analysis.json`.
+- Update job, incident, and agent-run status transitions.
+- Add confidence and severity fields to the analysis output.
+- Add failure handling for missing evidence, missing snapshots, incomplete output, tool-limit exhaustion, and low-confidence analysis.
+
+### Phase 5 Starting Point
+
+Phase 5 can now assume:
+
+- Incidents are created from real Grafana Cloud Loki logs.
+- Each detected incident has `runtime/incidents/{incident_id}/logs.json`.
+- Incidents can reference a repository connection.
+- Repository snapshots can be synced under `runtime/repos/{repo_id}/snapshots/{commit_sha}`.
+- New incidents queue an `incident_analysis` job.
+- Local queue mode stores jobs in SQLite without requiring AWS SQS.
+- The `agent_runs` table already exists but is not yet populated.
+- The current local runtime may already contain queued incident-analysis jobs from Phase 4 testing.
+
+The main Phase 5 task is to process queued `incident_analysis` jobs locally, load the incident evidence and repository snapshot, run a guarded PydanticAI analysis loop, and persist structured output.
+
+### Local Agent Runtime Shape
+
+```text
+queued incident_analysis job
+  -> local incident analysis worker
+      -> LocalAgentRuntime
+          -> PydanticAI agent
+              -> incident logs from runtime/incidents/{incident_id}/logs.json
+              -> guarded repository tools
+              -> latest successful repository snapshot
+          -> structured analysis model
+      -> agent_runs row
+      -> runtime/incidents/{incident_id}/analysis.json
+      -> incident/job status update
+```
+
+### Required Analysis Output
+
+```json
+{
+  "incident_id": "string",
+  "summary": "string",
+  "severity": "low|medium|high|critical",
+  "confidence": 0.0,
+  "suspected_root_cause": "string",
+  "evidence": [
+    {
+      "type": "log|code|config",
+      "source": "string",
+      "detail": "string"
+    }
+  ],
+  "recommended_actions": ["string"],
+  "slack_message": "string",
+  "ticket_title": "string",
+  "ticket_body": "string"
+}
+```
+
+### Guardrails
+
+- Use PydanticAI result validation for the final structured output.
+- Read-only access to repository snapshots.
+- No production secrets in agent context.
+- Redact sensitive log fields.
+- Limit file reads and search calls per incident.
+- Limit total prompt/log context per incident.
+- Reject direct filesystem access outside the existing repository inspection tools.
+- Require final answers to cite evidence.
+- Mark analysis as low confidence when evidence is insufficient.
+- Mark the job failed only for runtime or persistence failures; low-confidence analysis should still be persisted as a completed analysis with low confidence and clear caveats.
+
+### Expected Outcome
+
+The local backend can process queued Phase 4 incidents and analyze known demo app failures by combining Loki logs with repository context through a guarded PydanticAI agent. Each successful run produces a validated structured analysis, persists it to SQLite and `analysis.json`, records an `agent_runs` entry, and updates the incident/job state for Phase 6 notification and ticket workflows.
+
+## Phase 6: Local End-To-End Workflow With Fake Integrations
+
+Connect the local analysis result to notification and ticket creation flows without depending on real external systems.
+
+### Goals
+
+- Add a fake Slack webhook receiver for local testing.
+- Add a fake ticketing webhook receiver for local testing.
+- Generate Slack-ready short messages.
+- Generate ticket-ready detailed incident records.
+- Persist outbound delivery attempts and links.
+- Add retry-safe delivery logic.
+- Expose dashboard-ready incident status fields.
+
+### Local End-To-End Path
+
+```text
+demo_order_service error injection
+  -> Grafana Cloud Loki
+  -> backend detection
+  -> SQS analysis job
+  -> LocalAgentRuntime
+  -> structured analysis
+  -> fake Slack notification
+  -> fake ticket creation
+  -> incident visible through backend dashboard API
+```
+
+### Expected Outcome
+
+A complete local backend-only incident workflow works from injected demo error to generated analysis, notification payload, ticket payload, and dashboard API state.
+
+## Phase 7: Nuxt Desktop Dashboard And Local UI-Driven Testing
+
+Build the Vue TypeScript + Nuxt desktop web dashboard after the backend workflow works through direct API calls. The Nuxt app should run locally during development and call the local FastAPI backend API.
+
+The frontend should be a client-side/static dashboard, not an SSR product site. The production target is a Nuxt static build hosted on Cloudflare Pages, with the backend base URL configured through environment/runtime configuration.
+
+### Goals
+
+- Create a dedicated Nuxt 3 frontend application using Vue and TypeScript.
+- Configure the app for desktop-first browser usage.
+- Use client-side rendering/static output; do not require a Nuxt server for dashboard pages.
+- Configure backend API base URL by environment, for example:
+  - local: `http://127.0.0.1:{backend_port}`
+  - production: API Gateway URL or custom API domain
+- Build setup screens for:
+  - GitHub repository connection
+  - Loki/log source connection
+  - Slack connection
+  - ticketing platform connection
+- Build repository sync status views.
+- Build incident list and incident detail views.
+- Show:
+  - incident status
+  - severity
+  - summary
+  - suspected root cause
+  - evidence
+  - recommended actions
+  - Slack delivery status/link
+  - ticket delivery status/link
+- Add dashboard metrics:
+  - detected incidents
+  - incidents by severity
+  - analysis success/failure count
+  - notifications sent
+  - tickets created
+- Add desktop-oriented navigation, tables, filters, detail panels, and status views.
+- Add API client utilities with typed request/response models.
+- Add local error/loading/empty states for all dashboard workflows.
+- Test in desktop browsers against the local FastAPI backend.
+
+### Local Frontend Notes
+
+- During development, run the Nuxt dev server separately from FastAPI.
+- If the demo app uses port `8000`, run the AI-Ops backend on another port such as `8001`.
+- The frontend should call the backend through a configurable public API base URL.
+- The FastAPI backend should allow CORS for the local Nuxt dev origin.
+- Authentication can be added later using a browser-friendly provider such as Clerk, but all authorization must be enforced by backend token validation.
+
+### Expected Outcome
+
+The full local workflow can be configured and observed from a desktop Nuxt dashboard running in a browser.
+
+## Phase 8: Replace Fake Integrations With Development Real Integrations
+
+Move from fake webhooks to real Slack and one real ticketing platform while still running the backend locally.
+
+### Goals
+
+- Add Slack integration using a development workspace/app.
+- Add one ticketing integration, such as Jira, Linear, GitHub Issues, or another selected platform.
+- Store credentials in `.env` locally.
+- Persist external IDs and links.
+- Add idempotency to avoid duplicate Slack messages or tickets.
+- Add integration error handling and retries.
+
+### Expected Outcome
+
+The local system can create real Slack messages and real tickets from demo incidents.
+
+## Phase 9: AWS Foundation And Backend Deployment
+
+Deploy the backend control plane while keeping the architecture close to what was proven locally.
+
+### Goals
+
+- Add Mangum wrapper around the FastAPI app.
+- Deploy FastAPI to AWS Lambda behind API Gateway.
+- Configure SQS in AWS.
+- Move secrets to AWS Secrets Manager.
+- Choose the first managed database option.
+- Deploy schema migrations.
+- Configure IAM least-privilege access.
+- Add deployment configuration and environment separation.
+- Verify health and API smoke tests after deployment.
+
+### Production Control Plane Shape
+
+```text
+Nuxt static dashboard or API client
+  -> API Gateway
+      -> FastAPI Lambda with Mangum
+          -> managed database
+          -> SQS
+          -> Secrets Manager
+```
+
+### Expected Outcome
+
+The deployed backend can accept configuration, create jobs, read/write persistent state, and enqueue work through AWS SQS.
+
+## Phase 10: Cloud Repository Storage And AWS AgentCore Runtime
+
+Move repository access and agent execution from local runtime to AWS-managed infrastructure.
+
+### Goals
+
+- Create cloud repository storage using Amazon EFS or S3 Files.
+- Define mount paths and workspace conventions for AgentCore.
+- Add a repo sync worker that writes repository snapshots to the cloud workspace.
+- Implement `AWSAgentCoreRuntime`.
+- Pass incident payloads, repo snapshot references, and log evidence to AgentCore.
+- Ensure AgentCore has only the tools and filesystem access it needs.
+- Store agent run traces, outputs, and errors.
+- Compare AWS AgentCore output with local agent output on the same test incidents.
+
+### Cloud Workspace Shape
+
+```text
+/mnt/repos/{repo_id}/snapshots/{commit_sha}
+/mnt/incidents/{incident_id}/logs.json
+/mnt/incidents/{incident_id}/analysis.json
+```
+
+### Expected Outcome
+
+The same analysis contract that worked locally now runs through AWS AgentCore against cloud-mounted repository context.
+
+## Phase 11: Production Loki Triggering And Incident Automation
+
+Move log detection from local polling/manual trigger toward production-style triggering.
+
+### Goals
+
+- Keep manual trigger endpoint for debugging.
+- Add Grafana alert webhook ingestion or another production trigger path.
+- Support Loki query lookup around alert timestamps.
+- Bound the log time window to avoid excessive queries.
+- Add incident deduplication and suppression windows.
+- Add severity mapping rules.
+- Add retry and dead-letter handling for failed jobs.
+
+### Preferred Production Trigger Shape
+
+```text
+Grafana/Loki alert
+  -> backend webhook
+  -> create or update incident
+  -> enqueue SQS analysis job
+  -> AgentCore analysis
+  -> Slack and ticket delivery
+  -> dashboard update
+```
+
+### Expected Outcome
+
+Production-style alerts can trigger the same analysis and notification workflow that was proven locally.
+
+## Phase 12: Nuxt Static Dashboard Against Deployed Backend
+
+Deploy the Nuxt dashboard as a static site on Cloudflare Pages and validate it against the deployed backend through API Gateway.
+
+### Goals
+
+- Configure Nuxt production API base URL to the deployed API Gateway URL or custom backend API domain.
+- Build the Nuxt app as static frontend assets.
+- Deploy the static frontend to Cloudflare Pages.
+- Configure Cloudflare Pages environment variables for each environment.
+- Configure custom domain and HTTPS for the dashboard if needed.
+- Configure FastAPI CORS to allow the Cloudflare Pages domain and local development origins.
+- Confirm API Gateway routes are reachable from the Cloudflare-hosted dashboard.
+- Test setup flows against the deployed backend.
+- Test repository connection and sync status.
+- Test log source connection.
+- Test incident dashboard loading.
+- Verify Slack and ticket links open correctly.
+- Confirm incident state transitions are visible from the desktop browser.
+- Confirm direct browser refresh works for dashboard routes.
+- Confirm preview deployments can point at development/staging API URLs.
+
+### Expected Outcome
+
+The Cloudflare Pages-hosted Nuxt dashboard can operate against the deployed AWS backend through API Gateway.
+
+## Phase 13: Production Hardening
+
+Prepare the system for safer real-world use beyond the controlled demo.
+
+### Goals
+
+- Add authentication and authorization.
+- Add tenant/project isolation if supporting multiple users or repositories.
+- Move from local/dev credentials to proper OAuth or app installation flows.
+- Add audit logs for connection changes and incident actions.
+- Add rate limits and payload limits.
+- Add data retention policies for logs, repo snapshots, and agent outputs.
+- Add PII/secrets redaction for logs and repository context.
+- Add monitoring and alerts for the incident automation system itself.
+- Add cost controls for model and AgentCore usage.
+- Add stronger RAG/agent evaluation gates before enabling high-impact automation.
+
+### Expected Outcome
+
+The system becomes safer to run against non-demo repositories and production-like log sources.
+
+## Phase 14: Optional Advanced Capabilities
+
+These are intentionally deferred until the core incident-analysis loop is reliable.
+
+### Candidate Enhancements
+
+- Repository indexing and retrieval using vector search.
+- Hybrid code search combining lexical and semantic retrieval.
+- Commit-aware context updates.
+- Automatic runbook suggestion.
+- Automatic PR or patch generation behind human approval.
+- GitHub issue creation as an alternative ticketing path.
+- Multi-service incident correlation.
+- LangFuse or equivalent LLM/agent observability.
+- Self-hosted model serving with vLLM if cost, privacy, or control requires it.
+
+## Local Development Validation Checklist
+
+The local system is considered ready for AWS deployment only when these pass:
+
+- Demo order service runs locally.
+- Intentional errors can be injected.
+- Logs are visible in Grafana Cloud Loki through the existing Alloy setup.
+- Backend runs locally with SQLite.
+- Backend can create GitHub and Loki connection records.
+- Backend can sync the demo repo into `runtime/repos`.
+- SQS receives and delivers repository sync and incident jobs.
+- Backend can trigger incident detection from Loki logs.
+- Backend can detect incidents from Grafana Cloud Loki through `/api/v1/incidents/detect/loki`.
+- Incident deduplication works for repeated identical errors.
+- Local agent produces structured JSON analysis.
+- Analysis includes log and code evidence.
+- Fake Slack and fake ticket integrations receive correct payloads.
+- Dashboard APIs show complete incident state.
+- Nuxt desktop dashboard can drive the local workflow from a browser.
+
+## Production Deployment Validation Checklist
+
+The production system is considered usable only when these pass:
+
+- FastAPI runs behind API Gateway and Lambda through Mangum.
+- AWS SQS is used for asynchronous jobs.
+- Secrets are stored in AWS Secrets Manager.
+- Database persistence survives Lambda restarts.
+- Repository sync writes to cloud workspace storage.
+- AWS AgentCore can access the expected repo snapshot and incident files.
+- AgentCore returns the same structured contract as the local agent.
+- Grafana/Loki alert or webhook trigger creates incidents.
+- Slack messages are delivered once per incident update.
+- Tickets are created once and updated when repeated incidents occur.
+- Cloudflare Pages-hosted Nuxt dashboard works against the deployed backend through API Gateway.
+- Logs, metrics, and failure states are observable.
+
+## Current Definition Of Success
+
+The first complete milestone is reached when:
+
+- `demo_order_service/` emits a known intentional error.
+- The error appears in Grafana Cloud Loki.
+- The backend creates an incident.
+- The incident is processed through SQS.
+- The agent inspects the related repository snapshot.
+- The agent returns structured, evidence-backed root-cause analysis.
+- Slack receives a short summary.
+- A ticket is created with detailed analysis.
+- The Nuxt desktop dashboard shows the incident, severity, analysis, evidence, Slack link, and ticket link.
+- The same behavior works first locally and then through the deployed AWS backend.

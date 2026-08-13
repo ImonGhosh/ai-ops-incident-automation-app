@@ -1,0 +1,17 @@
+[project]
+name = "ai-ops-incident-backend"
+version = "0.1.0"
+description = "Local FastAPI control plane for AI-Ops incident automation."
+requires-python = ">=3.11"
+dependencies = [
+    "boto3>=1.34.0",
+    "fastapi>=0.111.0",
+    "sqlalchemy>=2.0.30",
+    "uvicorn[standard]>=0.30.0",
+]
+
+[tool.uvicorn]
+factory = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

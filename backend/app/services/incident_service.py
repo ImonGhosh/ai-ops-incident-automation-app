@@ -1,0 +1,35 @@
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.db.models import Incident
+from app.schemas.incidents import ManualIncidentTriggerRequest
+from app.services.job_service import INCIDENT_STATUS_QUEUED
+
+
+def create_manual_incident(
+    db: Session,
+    payload: ManualIncidentTriggerRequest,
+) -> Incident:
+    incident = Incident(
+        title=payload.title,
+        service_name=payload.service_name,
+        environment=payload.environment,
+        severity=payload.severity,
+        status=INCIDENT_STATUS_QUEUED,
+        source_log_connection_id=payload.log_connection_id,
+        repository_connection_id=payload.repository_connection_id,
+        summary=payload.summary,
+    )
+    db.add(incident)
+    db.commit()
+    db.refresh(incident)
+    return incident
+
+
+def get_incident(db: Session, incident_id: str) -> Incident | None:
+    return db.get(Incident, incident_id)
+
+
+def list_incidents(db: Session, limit: int = 100) -> list[Incident]:
+    statement = select(Incident).order_by(Incident.created_at.desc()).limit(limit)
+    return list(db.scalars(statement).all())
