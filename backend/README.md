@@ -20,9 +20,13 @@ This backend currently supports:
 - incident log evidence storage under `runtime/incidents`
 - Loki detection API and local polling worker
 - incident and job read APIs
+- local PydanticAI incident analysis runtime
+- guarded repository tools for agent code inspection
+- incident analysis worker and analysis API endpoints
+- structured root-cause analysis persisted to SQLite and `analysis.json`
 - focused pytest coverage with mocked queue behavior
 
-It does not yet run an agent, produce root-cause analysis, send Slack messages, create tickets, expose a Flutter dashboard, or deploy to AWS.
+It does not yet send Slack messages, create tickets, expose a Nuxt dashboard, or deploy to AWS.
 
 ## Prerequisites
 
@@ -85,11 +89,23 @@ LOKI_DEFAULT_LOOKBACK_MINUTES=5
 LOKI_DEFAULT_LIMIT=100
 LOKI_MAX_LIMIT=1000
 INCIDENT_EVIDENCE_MAX_RECORDS=100
+AGENT_MODEL_PROVIDER=openai
+AGENT_MODEL_NAME=gpt-5-mini
+AGENT_MODEL_API_KEY=
+AGENT_MAX_LOG_RECORDS=20
+AGENT_MAX_TOOL_CALLS=20
+AGENT_MAX_SEARCH_RESULTS=50
+AGENT_MAX_FILE_READ_BYTES=200000
+AGENT_MODEL_MAX_RETRIES=3
+AGENT_MODEL_RETRY_BASE_SECONDS=1
+AGENT_MODEL_RETRY_MAX_SECONDS=10
 ```
 
 The `.env` file is ignored and should not be committed.
 
 `LOKI_USERNAME` and `LOKI_TOKEN` are used for Grafana Cloud Loki query access. They should be copied from the same Grafana Cloud Loki credentials used by the demo service Alloy setup, but stored in the backend `.env` separately. Do not read credentials directly from `demo_order_service/observability/alloy/.env` in backend code.
+
+`AGENT_MODEL_PROVIDER`, `AGENT_MODEL_NAME`, and `AGENT_MODEL_API_KEY` configure the Phase 5 local PydanticAI runtime. The default provider and model are placeholders for local development and can be changed without code changes. `AGENT_MAX_LOG_RECORDS`, `AGENT_MAX_TOOL_CALLS`, `AGENT_MAX_SEARCH_RESULTS`, and `AGENT_MAX_FILE_READ_BYTES` bound the amount of incident evidence and repository context available to each analysis run. `AGENT_MODEL_MAX_RETRIES`, `AGENT_MODEL_RETRY_BASE_SECONDS`, and `AGENT_MODEL_RETRY_MAX_SECONDS` control Tenacity retry and exponential backoff for transient model-provider failures.
 
 ## SQLite
 
@@ -122,7 +138,7 @@ runtime/tmp
 They are local workspace directories:
 
 - `runtime/repos`: local repository worktrees and commit snapshots
-- `runtime/incidents`: incident evidence and later analysis artifacts
+- `runtime/incidents`: incident evidence and analysis artifacts
 - `runtime/tmp`: temporary job files
 
 Repository sync creates this layout:
@@ -407,6 +423,20 @@ Read job:
 Invoke-RestMethod http://127.0.0.1:8000/api/v1/jobs/{job_id}
 ```
 
+Analyze an incident through the API:
+
+```powershell
+Invoke-RestMethod `
+  -Method Post `
+  -Uri http://127.0.0.1:8000/api/v1/incidents/{incident_id}/analyze
+```
+
+Read the persisted analysis:
+
+```powershell
+Invoke-RestMethod http://127.0.0.1:8000/api/v1/incidents/{incident_id}/analysis
+```
+
 Repository inspection after a successful sync:
 
 ```powershell
@@ -489,6 +519,49 @@ Loop mode for repeated local polling:
   --loop
 ```
 
+## Local Incident Analysis Smoke Test
+
+Use this sequence after a repository sync and Loki detection have created at least one queued `incident_analysis` job.
+
+1. Confirm `AGENT_MODEL_PROVIDER`, `AGENT_MODEL_NAME`, and `AGENT_MODEL_API_KEY` are set in `backend/.env`.
+2. Confirm the incident has `runtime/incidents/{incident_id}/logs.json`.
+3. Process a queued analysis job locally with the worker or call the analysis API.
+4. Inspect the incident status, job status, `agent_runs`, and `runtime/incidents/{incident_id}/analysis.json`.
+
+Worker one-shot mode:
+
+```powershell
+.\.venv\Scripts\python.exe -m app.workers.incident_analysis_worker --once
+```
+
+Worker job-specific mode:
+
+```powershell
+.\.venv\Scripts\python.exe -m app.workers.incident_analysis_worker --job-id {job_id}
+```
+
+Loop mode:
+
+```powershell
+.\.venv\Scripts\python.exe -m app.workers.incident_analysis_worker --loop --interval-seconds 10
+```
+
+API-driven mode:
+
+```powershell
+Invoke-RestMethod `
+  -Method Post `
+  -Uri http://127.0.0.1:8000/api/v1/incidents/{incident_id}/analyze
+```
+
+Successful analysis writes:
+
+```text
+runtime/incidents/{incident_id}/analysis.json
+```
+
+and stores the same structured output in `agent_runs.output_json`.
+
 ## Incident Evidence And Deduplication
 
 Loki detection writes evidence under:
@@ -507,7 +580,7 @@ The file contains:
 
 Repeated detections are deduplicated by deterministic incident fingerprint. If the same fingerprint already exists, the backend updates the existing incident only when new evidence records are found. Repeated identical polling windows should not create duplicate incidents or duplicate analysis jobs.
 
-`incident.summary` is a short detection-level hint, not a redacted root-cause analysis. Phase 5 should read `logs.json` plus the repository snapshot for actual agent reasoning.
+`incident.summary` is a short detection-level hint. The Phase 5 analysis runtime reads `logs.json` plus the repository snapshot and stores the root-cause analysis separately in `analysis.json` and `agent_runs.output_json`.
 
 ## Troubleshooting Loki Detection
 
@@ -528,8 +601,8 @@ Repeated detections are deduplicated by deterministic incident fingerprint. If t
 - Inspection endpoints are read-only and enforce path, exclusion, file-size, binary-file, and result-limit guardrails.
 - Search returns up to `max_results` matches; broad queries should pass a practical `max_results` value.
 - Loki detection is query-driven and intentionally generic, but it is not a production alerting/suppression system yet.
-- Incident evidence is preserved for Phase 5. Redaction of sensitive fields before agent input is still pending.
-- Local agent analysis, Slack delivery, ticket creation, Flutter UI, and AWS deployment remain later phases.
+- Incident analysis depends on a configured LLM provider API key unless tests inject a mocked runtime.
+- Delivery records, Slack delivery, ticket creation, Nuxt UI, and AWS deployment remain later phases.
 
 ## Run Tests
 
@@ -543,7 +616,7 @@ cd C:\IMON\Masters\Self-Learning\ai-ops-incident-automation\ai-ops-incident-auto
 Expected successful output:
 
 ```text
-184 passed
+259 passed
 ```
 
 For verbose output:
@@ -575,6 +648,10 @@ Implemented:
 - incident evidence storage
 - Loki detection API
 - local Loki polling worker
+- local PydanticAI incident analysis runtime
+- guarded PydanticAI repository tools
+- incident analysis service, worker, and API endpoints
+- structured analysis persistence in `agent_runs.output_json` and `runtime/incidents/{incident_id}/analysis.json`
 - manual incident trigger API
 - incident and job read APIs
 - tests
@@ -582,8 +659,6 @@ Implemented:
 
 Deferred to later phases:
 
-- local agent runtime
-- LLM calls
 - Slack and ticket integrations
-- Flutter frontend
+- Nuxt frontend
 - AWS deployment

@@ -326,6 +326,8 @@ Do not block Phase 5 on dashboard-specific APIs. Add only the endpoints needed t
 - Register guarded tools for repository metadata inspection.
 - Track tool call counts and reject calls above configured limits.
 - Ensure tool outputs use repository-relative paths only.
+- Add Tenacity retry with exponential backoff for transient LLM provider
+  failures such as timeouts, rate limits, and temporary server errors.
 
 ### 6. Incident Analysis Service
 

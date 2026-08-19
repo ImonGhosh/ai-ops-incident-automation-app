@@ -2,6 +2,7 @@ from datetime import datetime
 
 from pydantic import Field
 
+from app.agents.models import IncidentAnalysisOutput
 from app.schemas.common import OrmModel
 
 
@@ -38,3 +39,12 @@ class ManualIncidentTriggerResponse(OrmModel):
     analysis_job_id: str
     status: str
 
+
+class IncidentAnalysisTriggerResponse(OrmModel):
+    incident_id: str
+    job_id: str
+    agent_run_id: str
+    status: str
+    analysis_path: str
+    tool_calls: list[str] = Field(default_factory=list)
+    analysis: IncidentAnalysisOutput

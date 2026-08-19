@@ -6,3 +6,7 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 backend/runtime/
+backend/.pytest-tmp*/
+backend/t/
+backend/t_schema_fix*/
+backend/t_task9*/

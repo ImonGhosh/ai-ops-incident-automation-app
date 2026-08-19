@@ -1,8 +1,18 @@
 from fastapi import APIRouter, Depends, HTTPException, status
+from pydantic import ValidationError
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.agents.artifacts import (
+    IncidentAnalysisArtifactError,
+    load_json_object,
+    resolve_incident_analysis_path,
+)
+from app.agents.models import IncidentAnalysisOutput
+from app.agents.runtime import AgentRuntime
 from app.core.config import settings
 from app.core.runtime_paths import RuntimePaths, get_runtime_paths
+from app.db.models import Job
 from app.db.session import get_db
 from app.logs.loki_client import LokiClientError, LokiQueryClient
 from app.queue.messages import build_incident_analysis_requested_message
@@ -12,11 +22,16 @@ from app.schemas.incident_detection import (
     LokiIncidentDetectionResponse,
 )
 from app.schemas.incidents import (
+    IncidentAnalysisTriggerResponse,
     IncidentResponse,
     ManualIncidentTriggerRequest,
     ManualIncidentTriggerResponse,
 )
 from app.services.connection_service import get_github_connection, get_loki_connection
+from app.services.incident_analysis_service import (
+    IncidentAnalysisServiceError,
+    process_incident_analysis_job,
+)
 from app.services.incident_service import (
     create_manual_incident,
     get_incident,
@@ -24,7 +39,9 @@ from app.services.incident_service import (
 )
 from app.services.incident_detection_service import detect_loki_incidents
 from app.services.job_service import (
+    INCIDENT_STATUS_ANALYSIS_COMPLETED,
     INCIDENT_STATUS_FAILED,
+    JOB_STATUS_QUEUED,
     JOB_TYPE_INCIDENT_ANALYSIS,
     RESOURCE_TYPE_INCIDENT,
     create_queued_job,
@@ -47,6 +64,10 @@ def get_loki_query_client() -> LokiQueryClient:
     return LokiQueryClient(settings)
 
 
+def get_request_agent_runtime() -> AgentRuntime | None:
+    return None
+
+
 def _not_found(resource_name: str) -> HTTPException:
     return HTTPException(
         status_code=status.HTTP_404_NOT_FOUND,
@@ -62,6 +83,16 @@ def _bad_request(message: str) -> HTTPException:
         status_code=status.HTTP_400_BAD_REQUEST,
         detail={
             "code": "invalid_loki_detection_request",
+            "message": message,
+        },
+    )
+
+
+def _analysis_bad_request(message: str) -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_400_BAD_REQUEST,
+        detail={
+            "code": "invalid_incident_analysis_request",
             "message": message,
         },
     )
@@ -214,3 +245,89 @@ def get_incident_endpoint(
     if incident is None:
         raise _not_found("Incident")
     return incident
+
+
+@router.post("/{incident_id}/analyze", response_model=IncidentAnalysisTriggerResponse)
+def analyze_incident_endpoint(
+    incident_id: str,
+    db: Session = Depends(get_db),
+    runtime_paths: RuntimePaths = Depends(get_request_runtime_paths),
+    agent_runtime: AgentRuntime | None = Depends(get_request_agent_runtime),
+) -> IncidentAnalysisTriggerResponse:
+    incident = get_incident(db, incident_id)
+    if incident is None:
+        raise _not_found("Incident")
+
+    job = get_queued_incident_analysis_job(db, incident_id)
+    if job is None:
+        job = create_queued_job(
+            db,
+            job_type=JOB_TYPE_INCIDENT_ANALYSIS,
+            resource_type=RESOURCE_TYPE_INCIDENT,
+            resource_id=incident.id,
+            payload={
+                "incident_id": incident.id,
+                "repository_connection_id": incident.repository_connection_id,
+                "log_connection_id": incident.source_log_connection_id,
+            },
+        )
+
+    try:
+        result = process_incident_analysis_job(
+            db=db,
+            runtime_paths=runtime_paths,
+            job_id=job.id,
+            agent_runtime=agent_runtime,
+            app_settings=settings,
+        )
+    except IncidentAnalysisServiceError as exc:
+        raise _analysis_bad_request(str(exc)) from exc
+
+    return IncidentAnalysisTriggerResponse(
+        incident_id=result.incident_id,
+        job_id=result.job_id,
+        agent_run_id=result.agent_run_id,
+        status=INCIDENT_STATUS_ANALYSIS_COMPLETED,
+        analysis_path=str(result.analysis_path),
+        tool_calls=result.tool_calls,
+        analysis=result.output,
+    )
+
+
+@router.get("/{incident_id}/analysis", response_model=IncidentAnalysisOutput)
+def get_incident_analysis_endpoint(
+    incident_id: str,
+    db: Session = Depends(get_db),
+    runtime_paths: RuntimePaths = Depends(get_request_runtime_paths),
+) -> IncidentAnalysisOutput:
+    if get_incident(db, incident_id) is None:
+        raise _not_found("Incident")
+
+    analysis_path = resolve_incident_analysis_path(runtime_paths, incident_id)
+    try:
+        payload = load_json_object(analysis_path, "incident analysis")
+        analysis = IncidentAnalysisOutput.model_validate(payload)
+        analysis.validate_incident_id(incident_id)
+    except IncidentAnalysisArtifactError as exc:
+        if "Missing incident analysis" in str(exc):
+            raise _not_found("Incident analysis") from exc
+        raise _analysis_bad_request(str(exc)) from exc
+    except (ValidationError, ValueError) as exc:
+        raise _analysis_bad_request(str(exc)) from exc
+
+    return analysis
+
+
+def get_queued_incident_analysis_job(db: Session, incident_id: str) -> Job | None:
+    statement = (
+        select(Job)
+        .where(
+            Job.job_type == JOB_TYPE_INCIDENT_ANALYSIS,
+            Job.status == JOB_STATUS_QUEUED,
+            Job.resource_type == RESOURCE_TYPE_INCIDENT,
+            Job.resource_id == incident_id,
+        )
+        .order_by(Job.created_at.asc())
+        .limit(1)
+    )
+    return db.scalars(statement).first()

@@ -34,13 +34,13 @@ Nuxt/Vue TypeScript static dashboard on Cloudflare Pages
 
 ## Current Project Status
 
-Phase 1, Phase 2, Phase 3, and Phase 4 are complete.
+Phase 1, Phase 2, Phase 3, Phase 4, and Phase 5 are complete.
 
 The project has a controlled demo application at `demo_order_service/`. The demo app can emit normal logs and intentionally injected error messages. These logs are already shipped through Grafana Alloy to Grafana Cloud Loki, which gives the project a stable and repeatable incident signal for development and testing.
 
-The project also now has a backend control plane under `ai-ops-incident-automation-app/backend/`. The backend runs locally with FastAPI, uses SQLite for persistence, creates required runtime directories, defines the core database models, exposes connection/job/incident APIs, includes queue adapters with typed message contracts, syncs repositories into local snapshots, safely inspects repository snapshots, queries Grafana Cloud Loki, detects incidents from Loki logs, stores raw log evidence, deduplicates incidents by fingerprint, and queues analysis jobs for new incidents.
+The project also now has a backend control plane under `ai-ops-incident-automation-app/backend/`. The backend runs locally with FastAPI, uses SQLite for persistence, creates required runtime directories, defines the core database models, exposes connection/job/incident APIs, includes queue adapters with typed message contracts, syncs repositories into local snapshots, safely inspects repository snapshots, queries Grafana Cloud Loki, detects incidents from Loki logs, stores raw log evidence, deduplicates incidents by fingerprint, queues analysis jobs for new incidents, and processes those jobs through a local PydanticAI agent runtime.
 
-The next priority is Phase 5: local agent runtime and structured analysis. Phase 5 should consume the Phase 4 incident records and `runtime/incidents/{incident_id}/logs.json` evidence, inspect the synced repository snapshot through guarded tools, and produce structured root-cause analysis for each queued `incident_analysis` job.
+The next priority is the combined Phase 6 and Phase 7 delivery milestone. Phase 6 should consume completed Phase 5 analysis output, write delivery records, and prove retry-safe Slack-style and ticket-style delivery behavior with fake/test adapters. Phase 7 should then wire the same delivery contracts to real development Slack and ticketing integrations before the Nuxt dashboard is built.
 
 Local development should continue proving the full behavior using:
 
@@ -50,7 +50,7 @@ Local development should continue proving the full behavior using:
 - Local filesystem storage under `ai-ops-incident-automation-app/backend/runtime` for cloned repositories and analysis workspaces.
 - Grafana Cloud Loki for log ingestion and querying, with the backend kept compatible with other Loki endpoints later.
 - A local agent runtime behind the same interface that will later call AWS AgentCore.
-- Fake or development-mode Slack and ticketing endpoints until real integrations are ready.
+- Fake/test adapters plus development-mode Slack and ticketing endpoints during local integration work.
 - Nuxt/Vue TypeScript desktop dashboard served locally during development and later statically from Cloudflare Pages.
 
 ## Architecture Principles
@@ -335,15 +335,15 @@ Verification:
 184 passed
 ```
 
-Phase 4 intentionally does not perform root-cause analysis. Incidents currently contain detection-level fields and raw log evidence. Phase 5 will consume those artifacts.
+Phase 4 intentionally does not perform root-cause analysis. Incidents contain detection-level fields and raw log evidence, which Phase 5 now consumes for structured analysis.
 
 ## Phase 5: Local Agent Runtime And Structured Analysis
 
-**Status: Next**
+**Status: Complete**
 
 Build the first local agent analysis loop using the PydanticAI framework. The goal is not full autonomy; the goal is reliable, typed, evidence-backed incident analysis over Loki log evidence and read-only repository snapshots.
 
-Phase 5 should turn the Phase 4 detection output into root-cause analysis. The backend already creates queued `incident_analysis` jobs, stores incidents in SQLite, stores raw evidence at `runtime/incidents/{incident_id}/logs.json`, and keeps synced repository snapshots under `runtime/repos/{repo_id}/snapshots/{commit_sha}`. Phase 5 should consume those existing artifacts rather than changing the detection flow.
+Phase 5 turns the Phase 4 detection output into root-cause analysis. The backend creates queued `incident_analysis` jobs, stores incidents in SQLite, stores raw evidence at `runtime/incidents/{incident_id}/logs.json`, and keeps synced repository snapshots under `runtime/repos/{repo_id}/snapshots/{commit_sha}`. The Phase 5 implementation consumes those existing artifacts without changing the detection flow.
 
 ### Goals
 
@@ -370,9 +370,9 @@ Phase 5 should turn the Phase 4 detection output into root-cause analysis. The b
 - Add confidence and severity fields to the analysis output.
 - Add failure handling for missing evidence, missing snapshots, incomplete output, tool-limit exhaustion, and low-confidence analysis.
 
-### Phase 5 Starting Point
+### Phase 5 Inputs
 
-Phase 5 can now assume:
+Phase 5 uses these Phase 4 artifacts:
 
 - Incidents are created from real Grafana Cloud Loki logs.
 - Each detected incident has `runtime/incidents/{incident_id}/logs.json`.
@@ -383,7 +383,7 @@ Phase 5 can now assume:
 - The `agent_runs` table already exists but is not yet populated.
 - The current local runtime may already contain queued incident-analysis jobs from Phase 4 testing.
 
-The main Phase 5 task is to process queued `incident_analysis` jobs locally, load the incident evidence and repository snapshot, run a guarded PydanticAI analysis loop, and persist structured output.
+The implemented Phase 5 path processes queued `incident_analysis` jobs locally, loads the incident evidence and repository snapshot, runs a guarded PydanticAI analysis loop, and persists structured output.
 
 ### Local Agent Runtime Shape
 
@@ -441,14 +441,36 @@ queued incident_analysis job
 
 The local backend can process queued Phase 4 incidents and analyze known demo app failures by combining Loki logs with repository context through a guarded PydanticAI agent. Each successful run produces a validated structured analysis, persists it to SQLite and `analysis.json`, records an `agent_runs` entry, and updates the incident/job state for Phase 6 notification and ticket workflows.
 
-## Phase 6: Local End-To-End Workflow With Fake Integrations
+### Completed Outcome
 
-Connect the local analysis result to notification and ticket creation flows without depending on real external systems.
+Phase 5 produced the local structured incident analysis loop:
+
+- Pydantic models for bounded agent input, sanitized log evidence, repository context, evidence items, runtime limits, and structured analysis output.
+- Runtime artifact helpers for loading `logs.json`, redacting/truncating log evidence, and writing `analysis.json`.
+- `AgentRuntime` protocol and `LocalAgentRuntime` backed by PydanticAI.
+- Guarded PydanticAI tools for repository file listing, file reading, text search, and metadata inspection.
+- Tool-call, search-result, and file-read limits enforced per incident.
+- Tenacity retry with exponential backoff for transient LLM provider failures such as timeouts, rate limits, and temporary server errors.
+- Incident analysis service that creates and updates `agent_runs`, loads incident evidence, resolves the latest successful repository snapshot, invokes the runtime, persists structured output, and updates job/incident statuses.
+- Local incident analysis worker with one-shot, loop, and job-specific modes.
+- API support for `POST /api/v1/incidents/{incident_id}/analyze` and `GET /api/v1/incidents/{incident_id}/analysis`.
+- `backend/local_testing.ipynb` workflow extended so local testing can run repo sync, Loki detection, incident analysis, table inspection, and analysis output inspection.
+- Focused backend tests covering models, artifacts, runtime boundary, local runtime behavior, guarded tools, service behavior, worker behavior, API behavior, and retry/backoff.
+
+Verification:
+
+```text
+259 passed
+```
+
+## Phase 6: Local End-To-End Workflow With Delivery Abstractions
+
+Connect the local analysis result to notification and ticket creation flows through a retry-safe delivery layer. This phase proves the backend behavior with fake/test adapters so automated tests and local smoke tests do not depend on external systems.
 
 ### Goals
 
-- Add a fake Slack webhook receiver for local testing.
-- Add a fake ticketing webhook receiver for local testing.
+- Add fake/test Slack delivery for local and automated testing.
+- Add fake/test ticket delivery for local and automated testing.
 - Generate Slack-ready short messages.
 - Generate ticket-ready detailed incident records.
 - Persist outbound delivery attempts and links.
@@ -464,8 +486,9 @@ demo_order_service error injection
   -> SQS analysis job
   -> LocalAgentRuntime
   -> structured analysis
-  -> fake Slack notification
-  -> fake ticket creation
+  -> delivery service
+  -> fake/test Slack notification
+  -> fake/test ticket creation
   -> incident visible through backend dashboard API
 ```
 
@@ -473,9 +496,27 @@ demo_order_service error injection
 
 A complete local backend-only incident workflow works from injected demo error to generated analysis, notification payload, ticket payload, and dashboard API state.
 
-## Phase 7: Nuxt Desktop Dashboard And Local UI-Driven Testing
+## Phase 7: Development Real Slack And Ticket Integrations
 
-Build the Vue TypeScript + Nuxt desktop web dashboard after the backend workflow works through direct API calls. The Nuxt app should run locally during development and call the local FastAPI backend API.
+Move from fake/test adapters to real Slack and one real ticketing platform while still running the backend locally. The real integrations should use the same delivery contracts, delivery records, idempotency, and retry behavior proven in Phase 6.
+
+### Goals
+
+- Add Slack integration using a development workspace/app.
+- Add one ticketing integration, such as Jira, Linear, GitHub Issues, or another selected platform.
+- Store credentials in `.env` locally.
+- Persist external IDs and links.
+- Add idempotency to avoid duplicate Slack messages or tickets.
+- Add integration error handling and retries.
+- Keep fake/test adapters available for automated tests and local dry runs.
+
+### Expected Outcome
+
+The local system can create real Slack messages and real tickets from demo incidents, while tests can still validate the delivery workflow without sending external messages.
+
+## Phase 8: Nuxt Desktop Dashboard And Local UI-Driven Testing
+
+Build the Vue TypeScript + Nuxt desktop web dashboard after the backend workflow works through direct API calls and real development integrations. The Nuxt app should run locally during development and call the local FastAPI backend API.
 
 The frontend should be a client-side/static dashboard, not an SSR product site. The production target is a Nuxt static build hosted on Cloudflare Pages, with the backend base URL configured through environment/runtime configuration.
 
@@ -525,23 +566,6 @@ The frontend should be a client-side/static dashboard, not an SSR product site. 
 ### Expected Outcome
 
 The full local workflow can be configured and observed from a desktop Nuxt dashboard running in a browser.
-
-## Phase 8: Replace Fake Integrations With Development Real Integrations
-
-Move from fake webhooks to real Slack and one real ticketing platform while still running the backend locally.
-
-### Goals
-
-- Add Slack integration using a development workspace/app.
-- Add one ticketing integration, such as Jira, Linear, GitHub Issues, or another selected platform.
-- Store credentials in `.env` locally.
-- Persist external IDs and links.
-- Add idempotency to avoid duplicate Slack messages or tickets.
-- Add integration error handling and retries.
-
-### Expected Outcome
-
-The local system can create real Slack messages and real tickets from demo incidents.
 
 ## Phase 9: AWS Foundation And Backend Deployment
 
@@ -710,7 +734,8 @@ The local system is considered ready for AWS deployment only when these pass:
 - Incident deduplication works for repeated identical errors.
 - Local agent produces structured JSON analysis.
 - Analysis includes log and code evidence.
-- Fake Slack and fake ticket integrations receive correct payloads.
+- Fake/test Slack and ticket adapters receive correct payloads.
+- Real development Slack and ticket integrations can be exercised locally without duplicate deliveries.
 - Dashboard APIs show complete incident state.
 - Nuxt desktop dashboard can drive the local workflow from a browser.
 

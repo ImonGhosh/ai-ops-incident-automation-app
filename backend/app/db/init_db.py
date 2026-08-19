@@ -1,5 +1,7 @@
 from pathlib import Path
 
+from sqlalchemy import inspect, text
+
 from app.core.config import settings
 from app.db import models  # noqa: F401
 from app.db.base import Base
@@ -20,3 +22,23 @@ def init_db() -> None:
     if sqlite_path is not None:
         sqlite_path.parent.mkdir(parents=True, exist_ok=True)
     Base.metadata.create_all(bind=engine)
+    ensure_sqlite_agent_runs_tool_calls_column()
+
+
+def ensure_sqlite_agent_runs_tool_calls_column() -> None:
+    if engine.dialect.name != "sqlite":
+        return
+
+    inspector = inspect(engine)
+    if "agent_runs" not in inspector.get_table_names():
+        return
+
+    column_names = {
+        column["name"]
+        for column in inspector.get_columns("agent_runs")
+    }
+    if "tool_calls_json" in column_names:
+        return
+
+    with engine.begin() as connection:
+        connection.execute(text("ALTER TABLE agent_runs ADD COLUMN tool_calls_json TEXT"))

@@ -16,6 +16,16 @@ def test_loki_settings_defaults_are_safe():
     assert settings.loki_default_limit == 100
     assert settings.loki_max_limit == 1000
     assert settings.incident_evidence_max_records == 100
+    assert settings.agent_model_provider == "openai"
+    assert settings.agent_model_name == "gpt-5-mini"
+    assert settings.agent_model_api_key is None
+    assert settings.agent_max_log_records == 20
+    assert settings.agent_max_tool_calls == 20
+    assert settings.agent_max_search_results == 50
+    assert settings.agent_max_file_read_bytes == 200_000
+    assert settings.agent_model_max_retries == 3
+    assert settings.agent_model_retry_base_seconds == 1
+    assert settings.agent_model_retry_max_seconds == 10
     assert settings.loki_query_timeout == 10.0
     assert settings.loki_max_query_window == timedelta(minutes=15)
     assert settings.loki_default_lookback == timedelta(minutes=5)
@@ -32,6 +42,16 @@ def test_loki_settings_parse_environment_values():
             "LOKI_DEFAULT_LIMIT": "250",
             "LOKI_MAX_LIMIT": "2000",
             "INCIDENT_EVIDENCE_MAX_RECORDS": "500",
+            "AGENT_MODEL_PROVIDER": "anthropic",
+            "AGENT_MODEL_NAME": "claude-sonnet-4-5",
+            "AGENT_MODEL_API_KEY": "agent-secret",
+            "AGENT_MAX_LOG_RECORDS": "25",
+            "AGENT_MAX_TOOL_CALLS": "30",
+            "AGENT_MAX_SEARCH_RESULTS": "75",
+            "AGENT_MAX_FILE_READ_BYTES": "150000",
+            "AGENT_MODEL_MAX_RETRIES": "5",
+            "AGENT_MODEL_RETRY_BASE_SECONDS": "2",
+            "AGENT_MODEL_RETRY_MAX_SECONDS": "20",
         }
     )
 
@@ -43,6 +63,16 @@ def test_loki_settings_parse_environment_values():
     assert settings.loki_default_limit == 250
     assert settings.loki_max_limit == 2000
     assert settings.incident_evidence_max_records == 500
+    assert settings.agent_model_provider == "anthropic"
+    assert settings.agent_model_name == "claude-sonnet-4-5"
+    assert settings.agent_model_api_key == "agent-secret"
+    assert settings.agent_max_log_records == 25
+    assert settings.agent_max_tool_calls == 30
+    assert settings.agent_max_search_results == 75
+    assert settings.agent_max_file_read_bytes == 150_000
+    assert settings.agent_model_max_retries == 5
+    assert settings.agent_model_retry_base_seconds == 2
+    assert settings.agent_model_retry_max_seconds == 20
 
 
 @pytest.mark.parametrize(
@@ -54,6 +84,13 @@ def test_loki_settings_parse_environment_values():
         ("LOKI_DEFAULT_LIMIT", "0"),
         ("LOKI_MAX_LIMIT", "-100"),
         ("INCIDENT_EVIDENCE_MAX_RECORDS", "nope"),
+        ("AGENT_MAX_LOG_RECORDS", "0"),
+        ("AGENT_MAX_TOOL_CALLS", "-1"),
+        ("AGENT_MAX_SEARCH_RESULTS", "nope"),
+        ("AGENT_MAX_FILE_READ_BYTES", "0"),
+        ("AGENT_MODEL_MAX_RETRIES", "0"),
+        ("AGENT_MODEL_RETRY_BASE_SECONDS", "-1"),
+        ("AGENT_MODEL_RETRY_MAX_SECONDS", "nope"),
     ],
 )
 def test_loki_settings_reject_invalid_positive_ints(key, value):

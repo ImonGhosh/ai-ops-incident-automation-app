@@ -93,6 +93,44 @@ class Settings:
             "INCIDENT_EVIDENCE_MAX_RECORDS",
             100,
         )
+        self.agent_model_provider = env_values.get("AGENT_MODEL_PROVIDER", "openai")
+        self.agent_model_name = env_values.get("AGENT_MODEL_NAME", "gpt-5-mini")
+        self.agent_model_api_key = env_values.get("AGENT_MODEL_API_KEY") or None
+        self.agent_max_log_records = _env_positive_int(
+            env_values,
+            "AGENT_MAX_LOG_RECORDS",
+            20,
+        )
+        self.agent_max_tool_calls = _env_positive_int(
+            env_values,
+            "AGENT_MAX_TOOL_CALLS",
+            20,
+        )
+        self.agent_max_search_results = _env_positive_int(
+            env_values,
+            "AGENT_MAX_SEARCH_RESULTS",
+            50,
+        )
+        self.agent_max_file_read_bytes = _env_positive_int(
+            env_values,
+            "AGENT_MAX_FILE_READ_BYTES",
+            200_000,
+        )
+        self.agent_model_max_retries = _env_positive_int(
+            env_values,
+            "AGENT_MODEL_MAX_RETRIES",
+            3,
+        )
+        self.agent_model_retry_base_seconds = _env_positive_int(
+            env_values,
+            "AGENT_MODEL_RETRY_BASE_SECONDS",
+            1,
+        )
+        self.agent_model_retry_max_seconds = _env_positive_int(
+            env_values,
+            "AGENT_MODEL_RETRY_MAX_SECONDS",
+            10,
+        )
         if self.loki_default_lookback_minutes > self.loki_max_query_window_minutes:
             raise ValueError(
                 "LOKI_DEFAULT_LOOKBACK_MINUTES must be less than or equal to "
