@@ -22,6 +22,7 @@ INCIDENT_STATUS_FAILED = "failed"
 
 JOB_TYPE_REPO_SYNC = "repo_sync"
 JOB_TYPE_INCIDENT_ANALYSIS = "incident_analysis"
+JOB_TYPE_INCIDENT_DELIVERY = "incident_delivery"
 
 RESOURCE_TYPE_REPOSITORY_CONNECTION = "repository_connection"
 RESOURCE_TYPE_INCIDENT = "incident"

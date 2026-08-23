@@ -23,6 +23,7 @@ def init_db() -> None:
         sqlite_path.parent.mkdir(parents=True, exist_ok=True)
     Base.metadata.create_all(bind=engine)
     ensure_sqlite_agent_runs_tool_calls_column()
+    ensure_sqlite_delivery_records_columns()
 
 
 def ensure_sqlite_agent_runs_tool_calls_column() -> None:
@@ -42,3 +43,45 @@ def ensure_sqlite_agent_runs_tool_calls_column() -> None:
 
     with engine.begin() as connection:
         connection.execute(text("ALTER TABLE agent_runs ADD COLUMN tool_calls_json TEXT"))
+
+
+def ensure_sqlite_delivery_records_columns() -> None:
+    if engine.dialect.name != "sqlite":
+        return
+
+    inspector = inspect(engine)
+    if "delivery_records" not in inspector.get_table_names():
+        return
+
+    column_names = {
+        column["name"]
+        for column in inspector.get_columns("delivery_records")
+    }
+    column_definitions = {
+        "provider": "ALTER TABLE delivery_records ADD COLUMN provider VARCHAR(50)",
+        "idempotency_key": (
+            "ALTER TABLE delivery_records ADD COLUMN idempotency_key VARCHAR(300)"
+        ),
+        "analysis_output_hash": (
+            "ALTER TABLE delivery_records ADD COLUMN analysis_output_hash VARCHAR(64)"
+        ),
+        "attempt_count": (
+            "ALTER TABLE delivery_records ADD COLUMN attempt_count INTEGER "
+            "NOT NULL DEFAULT 0"
+        ),
+        "last_attempt_at": (
+            "ALTER TABLE delivery_records ADD COLUMN last_attempt_at DATETIME"
+        ),
+    }
+
+    with engine.begin() as connection:
+        for column_name, statement in column_definitions.items():
+            if column_name not in column_names:
+                connection.execute(text(statement))
+        connection.execute(
+            text(
+                "CREATE UNIQUE INDEX IF NOT EXISTS "
+                "ix_delivery_records_idempotency_key_unique "
+                "ON delivery_records (idempotency_key)"
+            )
+        )

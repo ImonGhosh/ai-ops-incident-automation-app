@@ -11,7 +11,7 @@ from app.api.routes.incidents import (
 from app.agents.models import AnalysisEvidenceItem, IncidentAnalysisOutput
 from app.agents.runtime import StaticAgentRuntime
 from app.core.runtime_paths import RuntimePaths
-from app.db.models import AgentRun
+from app.db.models import AgentRun, Job
 from app.schemas.connections import GitHubConnectionCreate
 from app.schemas.incidents import ManualIncidentTriggerRequest
 from app.services.connection_service import create_github_connection
@@ -21,6 +21,7 @@ from app.services.job_service import (
     JOB_STATUS_COMPLETED,
     JOB_STATUS_QUEUED,
     JOB_TYPE_INCIDENT_ANALYSIS,
+    JOB_TYPE_INCIDENT_DELIVERY,
     RESOURCE_TYPE_INCIDENT,
     create_queued_job,
 )
@@ -151,11 +152,18 @@ def test_analyze_incident_endpoint_processes_existing_queued_job(db_session, tmp
     assert response.incident_id == incident.id
     assert response.job_id == job.id
     assert response.status == INCIDENT_STATUS_ANALYSIS_COMPLETED
+    assert response.delivery_job_id is not None
     assert response.analysis.incident_id == incident.id
     assert response.tool_calls == ["search_repository_text", "read_repository_file"]
     assert job.status == JOB_STATUS_COMPLETED
     assert incident.status == INCIDENT_STATUS_ANALYSIS_COMPLETED
     assert db_session.query(AgentRun).filter_by(job_id=job.id).count() == 1
+
+    delivery_job = db_session.get(Job, response.delivery_job_id)
+    assert delivery_job.job_type == JOB_TYPE_INCIDENT_DELIVERY
+    assert delivery_job.status == JOB_STATUS_QUEUED
+    assert delivery_job.resource_type == RESOURCE_TYPE_INCIDENT
+    assert delivery_job.resource_id == incident.id
 
 
 def test_analyze_incident_endpoint_creates_job_when_none_is_queued(db_session, tmp_path):

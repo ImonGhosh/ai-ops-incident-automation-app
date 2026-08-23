@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.agents.artifacts import (
@@ -26,6 +27,7 @@ from app.agents.runtime import AgentRuntime, AgentRuntimeError
 from app.core.config import Settings, settings as default_settings
 from app.core.runtime_paths import RuntimePaths
 from app.db.models import AgentRun, Incident, Job, RepositoryConnection, RepositorySnapshot
+from app.queue.messages import build_incident_delivery_requested_message
 from app.repositories.inspection import RepositoryInspectionError, inspect_repository
 from app.services.connection_service import get_github_connection
 from app.services.incident_service import get_incident
@@ -38,11 +40,14 @@ from app.services.job_service import (
     JOB_STATUS_QUEUED,
     JOB_STATUS_RUNNING,
     JOB_TYPE_INCIDENT_ANALYSIS,
+    JOB_TYPE_INCIDENT_DELIVERY,
     RESOURCE_TYPE_INCIDENT,
+    create_queued_job,
     get_job,
     mark_job_completed,
     mark_job_failed,
     mark_job_running,
+    serialize_payload,
 )
 from app.services.repository_snapshot_service import (
     SNAPSHOT_STATUS_COMPLETED,
@@ -67,6 +72,7 @@ class IncidentAnalysisServiceResult:
     analysis_path: Path
     output: IncidentAnalysisOutput
     tool_calls: list[str] = field(default_factory=list)
+    delivery_job_id: str | None = None
 
 
 def process_incident_analysis_job(
@@ -115,6 +121,7 @@ def process_incident_analysis_job(
         incident.severity = output.severity
         incident.summary = output.summary
         mark_incident_status(db, incident, INCIDENT_STATUS_ANALYSIS_COMPLETED)
+        delivery_job = ensure_incident_delivery_job(db, incident.id)
 
         return IncidentAnalysisServiceResult(
             incident_id=incident.id,
@@ -123,6 +130,7 @@ def process_incident_analysis_job(
             analysis_path=analysis_path,
             output=output,
             tool_calls=tool_calls,
+            delivery_job_id=delivery_job.id,
         )
     except Exception as exc:
         error_message = str(exc)
@@ -152,6 +160,53 @@ def validate_incident_analysis_job(db: Session, job_id: str) -> Job:
             f"Incident analysis job is not processable from status: {job.status}"
         )
     return job
+
+
+def ensure_incident_delivery_job(db: Session, incident_id: str) -> Job:
+    existing_job = get_active_incident_delivery_job(db, incident_id)
+    if existing_job is not None:
+        return existing_job
+
+    job = create_queued_job(
+        db,
+        job_type=JOB_TYPE_INCIDENT_DELIVERY,
+        resource_type=RESOURCE_TYPE_INCIDENT,
+        resource_id=incident_id,
+        payload={
+            "incident_id": incident_id,
+            "deliver_slack": True,
+            "deliver_ticket": True,
+            "force_retry": False,
+        },
+    )
+    job.payload_json = serialize_payload(
+        build_incident_delivery_requested_message(
+            job_id=job.id,
+            incident_id=incident_id,
+            deliver_slack=True,
+            deliver_ticket=True,
+            force_retry=False,
+        )
+    )
+    db.add(job)
+    db.commit()
+    db.refresh(job)
+    return job
+
+
+def get_active_incident_delivery_job(db: Session, incident_id: str) -> Job | None:
+    statement = (
+        select(Job)
+        .where(
+            Job.job_type == JOB_TYPE_INCIDENT_DELIVERY,
+            Job.resource_type == RESOURCE_TYPE_INCIDENT,
+            Job.resource_id == incident_id,
+            Job.status.in_({JOB_STATUS_QUEUED, JOB_STATUS_RUNNING}),
+        )
+        .order_by(Job.created_at.asc())
+        .limit(1)
+    )
+    return db.scalars(statement).first()
 
 
 def resolve_job_incident(db: Session, job: Job) -> Incident:

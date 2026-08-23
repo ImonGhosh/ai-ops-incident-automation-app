@@ -24,6 +24,38 @@ The implementation should consume artifacts already produced by Phase 5:
 
 The analysis output is already structured and validated. Phase 6-7 should not re-run root-cause analysis or ask the model to rewrite the incident unless a later enhancement explicitly adds that.
 
+## Confirmed Phase 5 Delivery Source
+
+Task 1 review confirmed the exact completed-analysis source that Phase 6-7 should consume.
+
+The primary delivery source is:
+
+```text
+runtime/incidents/{incident_id}/analysis.json
+```
+
+Phase 5 writes this file from the validated `IncidentAnalysisOutput` by calling `write_incident_analysis_output(...)` inside `process_incident_analysis_job(...)`. The existing `GET /api/v1/incidents/{incident_id}/analysis` endpoint also reads this file, validates it as `IncidentAnalysisOutput`, and verifies that `analysis.incident_id` matches the requested incident.
+
+The database mirror is:
+
+```text
+agent_runs.output_json
+```
+
+Phase 5 stores the same structured output in the completed `agent_runs` row through `mark_agent_run_completed(...)`. This should be treated as the audit/trace copy, not the first delivery source, because the existing public analysis API uses `analysis.json` as the readable artifact.
+
+The incident row is not enough for delivery by itself. It only carries dashboard-level fields such as status, severity, and summary after analysis. It does not store `slack_message`, `ticket_title`, `ticket_body`, evidence, confidence, or recommended actions.
+
+Delivery should therefore use this readiness contract:
+
+- The incident exists.
+- The incident has `status = analysis_completed`.
+- `runtime/incidents/{incident_id}/analysis.json` exists.
+- The file validates as `IncidentAnalysisOutput`.
+- The validated output has the same `incident_id` as the incident being delivered.
+
+If this contract is not met, delivery should fail clearly and should not create external Slack messages or tickets. The initial delivery implementation should not silently fall back to stale or mismatched analysis output.
+
 ## Target Local Flow
 
 ```text

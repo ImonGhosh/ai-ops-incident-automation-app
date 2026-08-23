@@ -46,6 +46,7 @@ class IncidentAnalysisWorkerRunResult:
             "incident_id": self.result.incident_id,
             "job_id": self.result.job_id,
             "agent_run_id": self.result.agent_run_id,
+            "delivery_job_id": self.result.delivery_job_id,
             "analysis_path": str(self.result.analysis_path),
             "severity": self.result.output.severity,
             "confidence": self.result.output.confidence,

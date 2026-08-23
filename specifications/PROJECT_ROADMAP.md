@@ -34,13 +34,15 @@ Nuxt/Vue TypeScript static dashboard on Cloudflare Pages
 
 ## Current Project Status
 
-Phase 1, Phase 2, Phase 3, Phase 4, and Phase 5 are complete.
+Phase 1, Phase 2, Phase 3, Phase 4, Phase 5, Phase 6, and Phase 7 are complete.
 
 The project has a controlled demo application at `demo_order_service/`. The demo app can emit normal logs and intentionally injected error messages. These logs are already shipped through Grafana Alloy to Grafana Cloud Loki, which gives the project a stable and repeatable incident signal for development and testing.
 
-The project also now has a backend control plane under `ai-ops-incident-automation-app/backend/`. The backend runs locally with FastAPI, uses SQLite for persistence, creates required runtime directories, defines the core database models, exposes connection/job/incident APIs, includes queue adapters with typed message contracts, syncs repositories into local snapshots, safely inspects repository snapshots, queries Grafana Cloud Loki, detects incidents from Loki logs, stores raw log evidence, deduplicates incidents by fingerprint, queues analysis jobs for new incidents, and processes those jobs through a local PydanticAI agent runtime.
+The project also now has a backend control plane under `ai-ops-incident-automation-app/backend/`. The backend runs locally with FastAPI, uses SQLite for persistence, creates required runtime directories, defines the core database models, exposes connection/job/incident/delivery APIs, includes queue adapters with typed message contracts, syncs repositories into local snapshots, safely inspects repository snapshots, queries Grafana Cloud Loki, detects incidents from Loki logs, stores raw log evidence, deduplicates incidents by fingerprint, queues analysis jobs for new incidents, processes those jobs through a local PydanticAI agent runtime, and delivers completed analysis output through retry-safe Slack and ticket flows.
 
-The next priority is the combined Phase 6 and Phase 7 delivery milestone. Phase 6 should consume completed Phase 5 analysis output, write delivery records, and prove retry-safe Slack-style and ticket-style delivery behavior with fake/test adapters. Phase 7 should then wire the same delivery contracts to real development Slack and ticketing integrations before the Nuxt dashboard is built.
+The completed Phase 6-7 milestone added fake/test delivery adapters, real development Slack delivery, GitHub Issues ticket creation, durable delivery records, idempotency, worker/API delivery entry points, and dashboard-ready delivery state on incident responses. The backend has been manually validated against a real development Slack channel and a real GitHub issue target.
+
+The next priority is Phase 8: build the Nuxt/Vue TypeScript desktop dashboard against the now-complete local backend APIs and delivery integrations.
 
 Local development should continue proving the full behavior using:
 
@@ -465,6 +467,8 @@ Verification:
 
 ## Phase 6: Local End-To-End Workflow With Delivery Abstractions
 
+**Status: Complete**
+
 Connect the local analysis result to notification and ticket creation flows through a retry-safe delivery layer. This phase proves the backend behavior with fake/test adapters so automated tests and local smoke tests do not depend on external systems.
 
 ### Goals
@@ -496,7 +500,29 @@ demo_order_service error injection
 
 A complete local backend-only incident workflow works from injected demo error to generated analysis, notification payload, ticket payload, and dashboard API state.
 
+### Completed Outcome
+
+Phase 6 produced the backend delivery foundation:
+
+- Delivery configuration for fake/real global mode plus per-channel Slack and ticket modes.
+- Typed delivery schemas for Slack payloads, ticket payloads, delivery records, delivery requests, and delivery responses.
+- Extended `delivery_records` persistence for provider metadata, idempotency keys, analysis output hashes, attempt counts, last-attempt timestamps, external IDs, external URLs, payload JSON, and errors.
+- Delivery service contracts and result models.
+- Fake Slack and fake ticket adapters for automated tests and local dry runs.
+- Payload builders that map `IncidentAnalysisOutput` plus incident metadata into Slack and ticket payloads.
+- Idempotency logic using `incident_id + delivery_type + analysis_output_hash`.
+- Retry-safe orchestration that records queued, running, sent, failed, and skipped delivery states.
+- `incident_delivery` queue message type and job type.
+- Local incident delivery worker with one-shot, loop, and job-specific modes.
+- Automatic delivery job creation after successful analysis while preserving manual API delivery.
+- Delivery API support for triggering delivery and reading delivery records.
+- Incident list/detail responses enriched with dashboard-ready delivery state.
+- Local documentation and notebook smoke-test coverage for delivery.
+- Focused tests for payload builders, adapters, idempotency, delivery records, service behavior, worker behavior, and API response shaping.
+
 ## Phase 7: Development Real Slack And Ticket Integrations
+
+**Status: Complete**
 
 Move from fake/test adapters to real Slack and one real ticketing platform while still running the backend locally. The real integrations should use the same delivery contracts, delivery records, idempotency, and retry behavior proven in Phase 6.
 
@@ -513,6 +539,21 @@ Move from fake/test adapters to real Slack and one real ticketing platform while
 ### Expected Outcome
 
 The local system can create real Slack messages and real tickets from demo incidents, while tests can still validate the delivery workflow without sending external messages.
+
+### Completed Outcome
+
+Phase 7 connected the Phase 6 delivery foundation to real development integrations:
+
+- Real Slack adapter using a bot token and `chat.postMessage`.
+- Slack external ID persistence using channel and timestamp.
+- Slack permalink lookup for storing message links when Slack returns a permalink.
+- Diagnostic warning logs for Slack permalink lookup failures without failing successful message delivery.
+- Real GitHub Issues ticket adapter as the selected ticketing integration.
+- GitHub issue external ID and `html_url` persistence.
+- `.env`-based setup for Slack and GitHub credentials.
+- Real-mode delivery remained opt-in while fake adapters stayed as the automated-test default.
+- Local notebook flow extended to manually deliver a completed analysis to Slack and GitHub through backend APIs, then inspect incident state, jobs, and delivery records.
+- Manual validation confirmed real Slack delivery and real GitHub issue creation from a completed incident analysis.
 
 ## Phase 8: Nuxt Desktop Dashboard And Local UI-Driven Testing
 

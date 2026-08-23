@@ -26,6 +26,16 @@ def test_loki_settings_defaults_are_safe():
     assert settings.agent_model_max_retries == 3
     assert settings.agent_model_retry_base_seconds == 1
     assert settings.agent_model_retry_max_seconds == 10
+    assert settings.delivery_mode == "fake"
+    assert settings.slack_delivery_mode == "fake"
+    assert settings.ticket_delivery_mode == "fake"
+    assert settings.slack_bot_token is None
+    assert settings.slack_channel_id is None
+    assert settings.ticket_provider == "github"
+    assert settings.ticket_base_url is None
+    assert settings.ticket_project_key is None
+    assert settings.ticket_repository is None
+    assert settings.ticket_api_token is None
     assert settings.loki_query_timeout == 10.0
     assert settings.loki_max_query_window == timedelta(minutes=15)
     assert settings.loki_default_lookback == timedelta(minutes=5)
@@ -52,6 +62,16 @@ def test_loki_settings_parse_environment_values():
             "AGENT_MODEL_MAX_RETRIES": "5",
             "AGENT_MODEL_RETRY_BASE_SECONDS": "2",
             "AGENT_MODEL_RETRY_MAX_SECONDS": "20",
+            "DELIVERY_MODE": "real",
+            "SLACK_DELIVERY_MODE": "fake",
+            "TICKET_DELIVERY_MODE": "real",
+            "SLACK_BOT_TOKEN": "xoxb-secret",
+            "SLACK_CHANNEL_ID": "C123456",
+            "TICKET_PROVIDER": "jira",
+            "TICKET_BASE_URL": "https://example.atlassian.net",
+            "TICKET_PROJECT_KEY": "OPS",
+            "TICKET_REPOSITORY": "owner/repo",
+            "TICKET_API_TOKEN": "ticket-secret",
         }
     )
 
@@ -73,6 +93,54 @@ def test_loki_settings_parse_environment_values():
     assert settings.agent_model_max_retries == 5
     assert settings.agent_model_retry_base_seconds == 2
     assert settings.agent_model_retry_max_seconds == 20
+    assert settings.delivery_mode == "real"
+    assert settings.slack_delivery_mode == "fake"
+    assert settings.ticket_delivery_mode == "real"
+    assert settings.slack_bot_token == "xoxb-secret"
+    assert settings.slack_channel_id == "C123456"
+    assert settings.ticket_provider == "jira"
+    assert settings.ticket_base_url == "https://example.atlassian.net"
+    assert settings.ticket_project_key == "OPS"
+    assert settings.ticket_repository == "owner/repo"
+    assert settings.ticket_api_token == "ticket-secret"
+
+
+def test_delivery_channel_modes_default_to_global_delivery_mode():
+    settings = Settings(env_values={"DELIVERY_MODE": "real"})
+
+    assert settings.delivery_mode == "real"
+    assert settings.slack_delivery_mode == "real"
+    assert settings.ticket_delivery_mode == "real"
+
+
+def test_delivery_settings_normalize_choice_values():
+    settings = Settings(
+        env_values={
+            "DELIVERY_MODE": " REAL ",
+            "SLACK_DELIVERY_MODE": " FAKE ",
+            "TICKET_DELIVERY_MODE": " REAL ",
+            "TICKET_PROVIDER": " LINEAR ",
+        }
+    )
+
+    assert settings.delivery_mode == "real"
+    assert settings.slack_delivery_mode == "fake"
+    assert settings.ticket_delivery_mode == "real"
+    assert settings.ticket_provider == "linear"
+
+
+@pytest.mark.parametrize(
+    ("key", "value", "match"),
+    [
+        ("DELIVERY_MODE", "dry-run", "DELIVERY_MODE"),
+        ("SLACK_DELIVERY_MODE", "webhook", "SLACK_DELIVERY_MODE"),
+        ("TICKET_DELIVERY_MODE", "disabled", "TICKET_DELIVERY_MODE"),
+        ("TICKET_PROVIDER", "servicenow", "TICKET_PROVIDER"),
+    ],
+)
+def test_delivery_settings_reject_invalid_choices(key, value, match):
+    with pytest.raises(ValueError, match=match):
+        Settings(env_values={key: value})
 
 
 @pytest.mark.parametrize(

@@ -17,6 +17,20 @@ def test_get_queue_service_uses_local_queue_when_local_mode_is_on(monkeypatch):
     assert message_id == "local-repo.sync.requested-job-123"
 
 
+def test_local_queue_service_builds_incident_delivery_message_id():
+    service = queue_service.LocalQueueService()
+
+    message_id = service.send_message(
+        {
+            "event_type": "incident.delivery.requested",
+            "job_id": "job-123",
+            "incident_id": "incident-123",
+        }
+    )
+
+    assert message_id == "local-incident.delivery.requested-job-123"
+
+
 def test_get_queue_service_uses_sqs_queue_when_local_mode_is_off(monkeypatch):
     monkeypatch.setattr(queue_service.settings, "local_mode", False)
 

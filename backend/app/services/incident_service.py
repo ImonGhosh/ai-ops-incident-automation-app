@@ -2,7 +2,11 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.db.models import Incident
-from app.schemas.incidents import ManualIncidentTriggerRequest
+from app.schemas.incidents import IncidentResponse, ManualIncidentTriggerRequest
+from app.services.delivery_service import (
+    build_incident_delivery_state,
+    list_incident_delivery_records,
+)
 from app.services.job_service import INCIDENT_STATUS_QUEUED
 
 
@@ -33,3 +37,22 @@ def get_incident(db: Session, incident_id: str) -> Incident | None:
 def list_incidents(db: Session, limit: int = 100) -> list[Incident]:
     statement = select(Incident).order_by(Incident.created_at.desc()).limit(limit)
     return list(db.scalars(statement).all())
+
+
+def get_incident_response(db: Session, incident_id: str) -> IncidentResponse | None:
+    incident = get_incident(db, incident_id)
+    if incident is None:
+        return None
+    return build_incident_response(db, incident)
+
+
+def list_incident_responses(db: Session, limit: int = 100) -> list[IncidentResponse]:
+    return [build_incident_response(db, incident) for incident in list_incidents(db, limit)]
+
+
+def build_incident_response(db: Session, incident: Incident) -> IncidentResponse:
+    delivery_records = list_incident_delivery_records(db, incident.id)
+    delivery_state = build_incident_delivery_state(incident.id, delivery_records)
+    return IncidentResponse.model_validate(incident).model_copy(
+        update={"delivery_state": delivery_state}
+    )

@@ -4,6 +4,7 @@ from pydantic import Field
 
 from app.agents.models import IncidentAnalysisOutput
 from app.schemas.common import OrmModel
+from app.schemas.deliveries import IncidentDeliveryStateResponse
 
 
 class ManualIncidentTriggerRequest(OrmModel):
@@ -30,6 +31,7 @@ class IncidentResponse(OrmModel):
     last_seen_at: datetime | None = None
     occurrence_count: int
     summary: str | None = None
+    delivery_state: IncidentDeliveryStateResponse | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -44,6 +46,7 @@ class IncidentAnalysisTriggerResponse(OrmModel):
     incident_id: str
     job_id: str
     agent_run_id: str
+    delivery_job_id: str | None = None
     status: str
     analysis_path: str
     tool_calls: list[str] = Field(default_factory=list)

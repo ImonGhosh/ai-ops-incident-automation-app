@@ -10,13 +10,14 @@ from app.agents.artifacts import (
 )
 from app.agents.models import IncidentAnalysisOutput
 from app.agents.runtime import AgentRuntime
-from app.core.config import settings
+from app.core.config import Settings, settings
 from app.core.runtime_paths import RuntimePaths, get_runtime_paths
 from app.db.models import Job
 from app.db.session import get_db
 from app.logs.loki_client import LokiClientError, LokiQueryClient
 from app.queue.messages import build_incident_analysis_requested_message
 from app.queue.sqs_client import QueueConfigurationError, QueueSendError
+from app.schemas.deliveries import IncidentDeliveryRequest, IncidentDeliveryResponse
 from app.schemas.incident_detection import (
     LokiIncidentDetectionRequest,
     LokiIncidentDetectionResponse,
@@ -28,6 +29,13 @@ from app.schemas.incidents import (
     ManualIncidentTriggerResponse,
 )
 from app.services.connection_service import get_github_connection, get_loki_connection
+from app.services.delivery_service import (
+    DeliveryServiceError,
+    IncidentDeliveryServiceRequest,
+    build_incident_delivery_state,
+    list_incident_delivery_records,
+    process_incident_delivery,
+)
 from app.services.incident_analysis_service import (
     IncidentAnalysisServiceError,
     process_incident_analysis_job,
@@ -35,12 +43,14 @@ from app.services.incident_analysis_service import (
 from app.services.incident_service import (
     create_manual_incident,
     get_incident,
-    list_incidents,
+    get_incident_response,
+    list_incident_responses,
 )
 from app.services.incident_detection_service import detect_loki_incidents
 from app.services.job_service import (
     INCIDENT_STATUS_ANALYSIS_COMPLETED,
     INCIDENT_STATUS_FAILED,
+    INCIDENT_STATUS_NOTIFIED,
     JOB_STATUS_QUEUED,
     JOB_TYPE_INCIDENT_ANALYSIS,
     RESOURCE_TYPE_INCIDENT,
@@ -68,6 +78,10 @@ def get_request_agent_runtime() -> AgentRuntime | None:
     return None
 
 
+def get_request_settings() -> Settings:
+    return settings
+
+
 def _not_found(resource_name: str) -> HTTPException:
     return HTTPException(
         status_code=status.HTTP_404_NOT_FOUND,
@@ -93,6 +107,16 @@ def _analysis_bad_request(message: str) -> HTTPException:
         status_code=status.HTTP_400_BAD_REQUEST,
         detail={
             "code": "invalid_incident_analysis_request",
+            "message": message,
+        },
+    )
+
+
+def _delivery_bad_request(message: str) -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_400_BAD_REQUEST,
+        detail={
+            "code": "invalid_incident_delivery_request",
             "message": message,
         },
     )
@@ -233,7 +257,7 @@ def detect_loki_incidents_endpoint(
 def list_incidents_endpoint(
     db: Session = Depends(get_db),
 ) -> list[IncidentResponse]:
-    return list_incidents(db)
+    return list_incident_responses(db)
 
 
 @router.get("/{incident_id}", response_model=IncidentResponse)
@@ -241,10 +265,10 @@ def get_incident_endpoint(
     incident_id: str,
     db: Session = Depends(get_db),
 ) -> IncidentResponse:
-    incident = get_incident(db, incident_id)
-    if incident is None:
+    response = get_incident_response(db, incident_id)
+    if response is None:
         raise _not_found("Incident")
-    return incident
+    return response
 
 
 @router.post("/{incident_id}/analyze", response_model=IncidentAnalysisTriggerResponse)
@@ -287,6 +311,7 @@ def analyze_incident_endpoint(
         incident_id=result.incident_id,
         job_id=result.job_id,
         agent_run_id=result.agent_run_id,
+        delivery_job_id=result.delivery_job_id,
         status=INCIDENT_STATUS_ANALYSIS_COMPLETED,
         analysis_path=str(result.analysis_path),
         tool_calls=result.tool_calls,
@@ -303,6 +328,58 @@ def get_incident_analysis_endpoint(
     if get_incident(db, incident_id) is None:
         raise _not_found("Incident")
 
+    return load_completed_incident_analysis(runtime_paths, incident_id)
+
+
+@router.post("/{incident_id}/deliver", response_model=IncidentDeliveryResponse)
+def deliver_incident_endpoint(
+    incident_id: str,
+    payload: IncidentDeliveryRequest,
+    db: Session = Depends(get_db),
+    runtime_paths: RuntimePaths = Depends(get_request_runtime_paths),
+    app_settings: Settings = Depends(get_request_settings),
+) -> IncidentDeliveryResponse:
+    incident = get_incident(db, incident_id)
+    if incident is None:
+        raise _not_found("Incident")
+    if incident.status not in {
+        INCIDENT_STATUS_ANALYSIS_COMPLETED,
+        INCIDENT_STATUS_NOTIFIED,
+    }:
+        raise _delivery_bad_request(
+            "Incident must have completed analysis before delivery."
+        )
+
+    analysis = load_completed_incident_analysis(runtime_paths, incident_id)
+    try:
+        process_incident_delivery(
+            db=db,
+            request=IncidentDeliveryServiceRequest(
+                incident=incident,
+                analysis=analysis,
+                deliver_slack=payload.deliver_slack,
+                deliver_ticket=payload.deliver_ticket,
+                force_retry=payload.force_retry,
+            ),
+            settings=app_settings,
+        )
+    except (DeliveryServiceError, ValueError) as exc:
+        raise _delivery_bad_request(str(exc)) from exc
+
+    deliveries = list_incident_delivery_records(db, incident_id)
+    delivery_state = build_incident_delivery_state(incident_id, deliveries)
+    return IncidentDeliveryResponse(
+        incident_id=incident_id,
+        status=delivery_state.overall_status or "not_started",
+        deliveries=deliveries,
+        delivery_state=delivery_state,
+    )
+
+
+def load_completed_incident_analysis(
+    runtime_paths: RuntimePaths,
+    incident_id: str,
+) -> IncidentAnalysisOutput:
     analysis_path = resolve_incident_analysis_path(runtime_paths, incident_id)
     try:
         payload = load_json_object(analysis_path, "incident analysis")

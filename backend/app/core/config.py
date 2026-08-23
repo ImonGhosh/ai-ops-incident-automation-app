@@ -39,6 +39,21 @@ def _env_positive_int(
     return value
 
 
+def _env_choice(
+    env_values: dict[str, str],
+    key: str,
+    default: str,
+    allowed_values: set[str],
+) -> str:
+    raw_value = env_values.get(key)
+    value = default if raw_value is None or raw_value == "" else raw_value
+    normalized = value.strip().lower()
+    if normalized not in allowed_values:
+        allowed = ", ".join(sorted(allowed_values))
+        raise ValueError(f"{key} must be one of: {allowed}.")
+    return normalized
+
+
 class Settings:
     def __init__(self, env_values: dict[str, str] | None = None) -> None:
         if env_values is None:
@@ -131,6 +146,36 @@ class Settings:
             "AGENT_MODEL_RETRY_MAX_SECONDS",
             10,
         )
+        self.delivery_mode = _env_choice(
+            env_values,
+            "DELIVERY_MODE",
+            "fake",
+            {"fake", "real"},
+        )
+        self.slack_delivery_mode = _env_choice(
+            env_values,
+            "SLACK_DELIVERY_MODE",
+            self.delivery_mode,
+            {"fake", "real"},
+        )
+        self.ticket_delivery_mode = _env_choice(
+            env_values,
+            "TICKET_DELIVERY_MODE",
+            self.delivery_mode,
+            {"fake", "real"},
+        )
+        self.slack_bot_token = env_values.get("SLACK_BOT_TOKEN") or None
+        self.slack_channel_id = env_values.get("SLACK_CHANNEL_ID") or None
+        self.ticket_provider = _env_choice(
+            env_values,
+            "TICKET_PROVIDER",
+            "github",
+            {"github", "jira", "linear"},
+        )
+        self.ticket_base_url = env_values.get("TICKET_BASE_URL") or None
+        self.ticket_project_key = env_values.get("TICKET_PROJECT_KEY") or None
+        self.ticket_repository = env_values.get("TICKET_REPOSITORY") or None
+        self.ticket_api_token = env_values.get("TICKET_API_TOKEN") or None
         if self.loki_default_lookback_minutes > self.loki_max_query_window_minutes:
             raise ValueError(
                 "LOKI_DEFAULT_LOOKBACK_MINUTES must be less than or equal to "

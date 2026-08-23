@@ -24,9 +24,14 @@ This backend currently supports:
 - guarded repository tools for agent code inspection
 - incident analysis worker and analysis API endpoints
 - structured root-cause analysis persisted to SQLite and `analysis.json`
+- Slack and ticket delivery adapters with fake-mode defaults
+- GitHub Issues ticket delivery for local real-mode testing
+- incident delivery worker and manual delivery API
+- delivery records with idempotency and retry metadata
+- incident list/detail responses with delivery status and links
 - focused pytest coverage with mocked queue behavior
 
-It does not yet send Slack messages, create tickets, expose a Nuxt dashboard, or deploy to AWS.
+It does not yet expose a Nuxt dashboard or deploy to AWS.
 
 ## Prerequisites
 
@@ -99,6 +104,16 @@ AGENT_MAX_FILE_READ_BYTES=200000
 AGENT_MODEL_MAX_RETRIES=3
 AGENT_MODEL_RETRY_BASE_SECONDS=1
 AGENT_MODEL_RETRY_MAX_SECONDS=10
+DELIVERY_MODE=fake
+SLACK_DELIVERY_MODE=fake
+TICKET_DELIVERY_MODE=fake
+SLACK_BOT_TOKEN=
+SLACK_CHANNEL_ID=
+TICKET_PROVIDER=github
+TICKET_BASE_URL=
+TICKET_PROJECT_KEY=
+TICKET_REPOSITORY=
+TICKET_API_TOKEN=
 ```
 
 The `.env` file is ignored and should not be committed.
@@ -106,6 +121,33 @@ The `.env` file is ignored and should not be committed.
 `LOKI_USERNAME` and `LOKI_TOKEN` are used for Grafana Cloud Loki query access. They should be copied from the same Grafana Cloud Loki credentials used by the demo service Alloy setup, but stored in the backend `.env` separately. Do not read credentials directly from `demo_order_service/observability/alloy/.env` in backend code.
 
 `AGENT_MODEL_PROVIDER`, `AGENT_MODEL_NAME`, and `AGENT_MODEL_API_KEY` configure the Phase 5 local PydanticAI runtime. The default provider and model are placeholders for local development and can be changed without code changes. `AGENT_MAX_LOG_RECORDS`, `AGENT_MAX_TOOL_CALLS`, `AGENT_MAX_SEARCH_RESULTS`, and `AGENT_MAX_FILE_READ_BYTES` bound the amount of incident evidence and repository context available to each analysis run. `AGENT_MODEL_MAX_RETRIES`, `AGENT_MODEL_RETRY_BASE_SECONDS`, and `AGENT_MODEL_RETRY_MAX_SECONDS` control Tenacity retry and exponential backoff for transient model-provider failures.
+
+`DELIVERY_MODE`, `SLACK_DELIVERY_MODE`, and `TICKET_DELIVERY_MODE` configure delivery mode. Defaults are `fake` so tests and local dry runs do not send external messages. Set a mode to `real` only when exercising real development integrations. Channel-specific modes override `DELIVERY_MODE`, so you can test real Slack while keeping tickets fake, or the reverse.
+
+For real Slack delivery:
+
+```text
+SLACK_DELIVERY_MODE=real
+SLACK_BOT_TOKEN=xoxb-...
+SLACK_CHANNEL_ID=C0123456789
+```
+
+The Slack bot must be installed in the workspace and invited to the target channel. The adapter uses `chat.postMessage` and stores the Slack channel/timestamp plus permalink in `delivery_records`.
+
+For real GitHub Issues delivery:
+
+```text
+TICKET_DELIVERY_MODE=real
+TICKET_PROVIDER=github
+TICKET_REPOSITORY=owner/repo
+TICKET_API_TOKEN=github_pat_or_classic_token
+TICKET_BASE_URL=
+TICKET_PROJECT_KEY=
+```
+
+`TICKET_API_TOKEN` needs permission to create issues in `TICKET_REPOSITORY`. For GitHub, `TICKET_BASE_URL` is optional and defaults to `https://api.github.com`; `TICKET_PROJECT_KEY` is not used.
+
+Do not commit real tokens. Restart the backend after changing `backend/.env`.
 
 ## SQLite
 
@@ -437,6 +479,22 @@ Read the persisted analysis:
 Invoke-RestMethod http://127.0.0.1:8000/api/v1/incidents/{incident_id}/analysis
 ```
 
+Deliver a completed analysis manually:
+
+```powershell
+Invoke-RestMethod `
+  -Method Post `
+  -Uri http://127.0.0.1:8000/api/v1/incidents/{incident_id}/deliver `
+  -ContentType "application/json" `
+  -Body '{"deliver_slack":true,"deliver_ticket":true,"force_retry":false}'
+```
+
+Read a persisted delivery record:
+
+```powershell
+Invoke-RestMethod http://127.0.0.1:8000/api/v1/deliveries/{delivery_id}
+```
+
 Repository inspection after a successful sync:
 
 ```powershell
@@ -484,7 +542,7 @@ For notebook-driven testing, use:
 backend/local_testing.ipynb
 ```
 
-The notebook includes cells for API sync, direct local sync processing, repository inspection endpoints, Grafana Cloud Loki probing, Loki detection API testing, runtime evidence inspection, SQLite table inspection, and a guarded local table cleanup cell.
+The notebook includes cells for API sync, direct local sync processing, repository inspection endpoints, Grafana Cloud Loki probing, Loki detection API testing, incident analysis, Slack/GitHub delivery smoke testing, runtime evidence inspection, SQLite table inspection, and a guarded local table cleanup cell.
 
 ## Local Loki Detection Smoke Test
 
@@ -562,6 +620,53 @@ runtime/incidents/{incident_id}/analysis.json
 
 and stores the same structured output in `agent_runs.output_json`.
 
+Successful analysis also creates or reuses a queued `incident_delivery` job so a delivery worker can process it later.
+
+## Local Incident Delivery Smoke Test
+
+Use this sequence after an incident has `status=analysis_completed` and `runtime/incidents/{incident_id}/analysis.json` exists.
+
+1. Keep fake mode for a dry run, or set Slack/GitHub real-mode variables in `backend/.env` and restart the backend.
+2. Call `POST /api/v1/incidents/{incident_id}/deliver`.
+3. Confirm `delivery_records` contains Slack and ticket rows.
+4. Confirm `GET /api/v1/incidents/{incident_id}` includes `delivery_state`.
+5. Confirm `GET /api/v1/deliveries/{delivery_id}` returns the individual delivery record.
+
+Fake mode example:
+
+```text
+DELIVERY_MODE=fake
+SLACK_DELIVERY_MODE=fake
+TICKET_DELIVERY_MODE=fake
+SLACK_CHANNEL_ID=CLOCALTEST
+TICKET_PROVIDER=github
+TICKET_REPOSITORY=owner/repo
+```
+
+API-driven delivery:
+
+```powershell
+$delivery = Invoke-RestMethod `
+  -Method Post `
+  -Uri http://127.0.0.1:8000/api/v1/incidents/{incident_id}/deliver `
+  -ContentType "application/json" `
+  -Body '{"deliver_slack":true,"deliver_ticket":true,"force_retry":false}'
+
+$delivery.deliveries
+Invoke-RestMethod http://127.0.0.1:8000/api/v1/incidents/{incident_id}
+Invoke-RestMethod "http://127.0.0.1:8000/api/v1/deliveries/$($delivery.deliveries[0].id)"
+```
+
+Worker-driven delivery is also available for queued `incident_delivery` jobs:
+
+```powershell
+.\.venv\Scripts\python.exe -m app.workers.incident_delivery_worker --once
+.\.venv\Scripts\python.exe -m app.workers.incident_delivery_worker --job-id {job_id}
+.\.venv\Scripts\python.exe -m app.workers.incident_delivery_worker --loop --interval-seconds 10
+```
+
+Delivery is idempotent for the same incident, delivery target, and analysis output hash. Repeating the API call with `force_retry=false` reuses already sent records instead of creating duplicate Slack messages or tickets. Use `force_retry=true` only when intentionally retrying a failed/skipped attempt.
+
 ## Incident Evidence And Deduplication
 
 Loki detection writes evidence under:
@@ -602,7 +707,8 @@ Repeated detections are deduplicated by deterministic incident fingerprint. If t
 - Search returns up to `max_results` matches; broad queries should pass a practical `max_results` value.
 - Loki detection is query-driven and intentionally generic, but it is not a production alerting/suppression system yet.
 - Incident analysis depends on a configured LLM provider API key unless tests inject a mocked runtime.
-- Delivery records, Slack delivery, ticket creation, Nuxt UI, and AWS deployment remain later phases.
+- Delivery currently supports Slack and GitHub Issues. Jira/Linear are configuration placeholders, not implemented adapters.
+- The Nuxt UI and AWS deployment remain later phases.
 
 ## Run Tests
 
@@ -616,7 +722,7 @@ cd C:\IMON\Masters\Self-Learning\ai-ops-incident-automation\ai-ops-incident-auto
 Expected successful output:
 
 ```text
-259 passed
+... passed
 ```
 
 For verbose output:
@@ -625,7 +731,7 @@ For verbose output:
 .venv\Scripts\python.exe -m pytest --basetemp runtime\pytest-temp -p no:cacheprovider tests -vv
 ```
 
-The tests use temporary SQLite databases and fake queue services. They do not require AWS credentials, real SQS, LocalStack, Loki, or the demo order service.
+The tests use temporary SQLite databases, fake queue services, and mocked or fake delivery adapters. They do not require AWS credentials, real SQS, LocalStack, Loki, Slack credentials, GitHub credentials, or the demo order service.
 
 ## Current Backend Capabilities
 
@@ -652,6 +758,11 @@ Implemented:
 - guarded PydanticAI repository tools
 - incident analysis service, worker, and API endpoints
 - structured analysis persistence in `agent_runs.output_json` and `runtime/incidents/{incident_id}/analysis.json`
+- automatic delivery job creation after successful analysis
+- incident delivery service, worker, and API endpoints
+- fake Slack/ticket adapters and real Slack/GitHub Issues adapters
+- delivery idempotency through `delivery_records`
+- dashboard-ready incident delivery state
 - manual incident trigger API
 - incident and job read APIs
 - tests
@@ -659,6 +770,5 @@ Implemented:
 
 Deferred to later phases:
 
-- Slack and ticket integrations
 - Nuxt frontend
 - AWS deployment

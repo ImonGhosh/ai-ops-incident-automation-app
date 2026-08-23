@@ -3,6 +3,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 
 from app.api.routes.connections import router as connections_router
+from app.api.routes.deliveries import router as deliveries_router
 from app.api.routes.health import router as health_router
 from app.api.routes.incidents import router as incidents_router
 from app.api.routes.jobs import router as jobs_router
@@ -35,6 +36,7 @@ def create_app() -> FastAPI:
     app.include_router(repos_router)
     app.include_router(repo_inspection_router)
     app.include_router(incidents_router)
+    app.include_router(deliveries_router)
     app.include_router(jobs_router)
     return app
 

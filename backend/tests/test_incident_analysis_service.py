@@ -7,7 +7,7 @@ from app.agents.models import AnalysisEvidenceItem, IncidentAnalysisOutput
 from app.agents.runtime import StaticAgentRuntime
 from app.core.config import Settings
 from app.core.runtime_paths import RuntimePaths
-from app.db.models import AgentRun
+from app.db.models import AgentRun, Job
 from app.schemas.connections import GitHubConnectionCreate
 from app.schemas.incidents import ManualIncidentTriggerRequest
 from app.services.connection_service import create_github_connection
@@ -16,6 +16,7 @@ from app.services.incident_analysis_service import (
     AGENT_RUN_STATUS_FAILED,
     IncidentAnalysisServiceError,
     build_incident_analysis_input,
+    ensure_incident_delivery_job,
     process_incident_analysis_job,
 )
 from app.services.incident_service import create_manual_incident
@@ -24,7 +25,9 @@ from app.services.job_service import (
     INCIDENT_STATUS_FAILED,
     JOB_STATUS_COMPLETED,
     JOB_STATUS_FAILED,
+    JOB_STATUS_QUEUED,
     JOB_TYPE_INCIDENT_ANALYSIS,
+    JOB_TYPE_INCIDENT_DELIVERY,
     JOB_TYPE_REPO_SYNC,
     RESOURCE_TYPE_INCIDENT,
     RESOURCE_TYPE_REPOSITORY_CONNECTION,
@@ -193,6 +196,7 @@ def test_process_incident_analysis_job_persists_output_and_statuses(
 
     assert result.incident_id == incident.id
     assert result.job_id == job.id
+    assert result.delivery_job_id is not None
     assert result.analysis_path == runtime_paths.incidents / incident.id / "analysis.json"
     assert analysis_payload["incident_id"] == incident.id
     assert agent_output == analysis_payload
@@ -211,6 +215,19 @@ def test_process_incident_analysis_job_persists_output_and_statuses(
     assert agent_run.status == AGENT_RUN_STATUS_COMPLETED
     assert agent_run.runtime == "static"
     assert agent_run.error_message is None
+
+    delivery_job = db_session.get(Job, result.delivery_job_id)
+    delivery_payload = json.loads(delivery_job.payload_json)
+    assert delivery_job.job_type == JOB_TYPE_INCIDENT_DELIVERY
+    assert delivery_job.status == JOB_STATUS_QUEUED
+    assert delivery_job.resource_type == RESOURCE_TYPE_INCIDENT
+    assert delivery_job.resource_id == incident.id
+    assert delivery_payload["event_type"] == "incident.delivery.requested"
+    assert delivery_payload["job_id"] == delivery_job.id
+    assert delivery_payload["incident_id"] == incident.id
+    assert delivery_payload["deliver_slack"] is True
+    assert delivery_payload["deliver_ticket"] is True
+    assert delivery_payload["force_retry"] is False
 
 
 def test_build_incident_analysis_input_uses_latest_snapshot_and_limits(
@@ -261,6 +278,7 @@ def test_process_incident_analysis_job_fails_for_missing_logs(
     assert incident.status == INCIDENT_STATUS_FAILED
     assert agent_run.status == AGENT_RUN_STATUS_FAILED
     assert "Missing incident log evidence" in agent_run.error_message
+    assert db_session.query(Job).filter_by(job_type=JOB_TYPE_INCIDENT_DELIVERY).count() == 0
 
 
 def test_process_incident_analysis_job_fails_for_missing_incident(
@@ -398,3 +416,30 @@ def test_process_incident_analysis_job_persists_low_confidence_output_as_complet
     assert job.status == JOB_STATUS_COMPLETED
     assert incident.status == INCIDENT_STATUS_ANALYSIS_COMPLETED
     assert agent_run.status == AGENT_RUN_STATUS_COMPLETED
+
+
+def test_process_incident_analysis_job_reuses_active_delivery_job(
+    db_session,
+    tmp_path,
+):
+    runtime_paths = runtime_paths_for(tmp_path)
+    repository = create_repository_with_snapshot(db_session, runtime_paths)
+    incident, job = create_incident_and_job(db_session, repository.id)
+    write_logs(runtime_paths, incident.id)
+    existing_delivery_job = ensure_incident_delivery_job(db_session, incident.id)
+
+    result = process_incident_analysis_job(
+        db=db_session,
+        runtime_paths=runtime_paths,
+        job_id=job.id,
+        agent_runtime=StaticAgentRuntime(build_output(incident.id)),
+        app_settings=settings_for_tests(),
+    )
+
+    delivery_jobs = (
+        db_session.query(Job)
+        .filter_by(job_type=JOB_TYPE_INCIDENT_DELIVERY, resource_id=incident.id)
+        .all()
+    )
+    assert result.delivery_job_id == existing_delivery_job.id
+    assert len(delivery_jobs) == 1

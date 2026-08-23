@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 from uuid import uuid4
 
-from sqlalchemy import DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base
@@ -215,6 +215,13 @@ class AgentRun(Base):
 
 class DeliveryRecord(TimestampMixin, Base):
     __tablename__ = "delivery_records"
+    __table_args__ = (
+        Index(
+            "ix_delivery_records_idempotency_key_unique",
+            "idempotency_key",
+            unique=True,
+        ),
+    )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
     incident_id: Mapped[str] = mapped_column(
@@ -223,8 +230,24 @@ class DeliveryRecord(TimestampMixin, Base):
         nullable=False,
     )
     delivery_type: Mapped[str] = mapped_column(String(50), nullable=False)
+    provider: Mapped[str | None] = mapped_column(String(50), nullable=True)
     target: Mapped[str] = mapped_column(String(200), nullable=False)
     status: Mapped[str] = mapped_column(String(50), default="queued", nullable=False)
+    idempotency_key: Mapped[str | None] = mapped_column(
+        String(300),
+        nullable=True,
+        index=True,
+    )
+    analysis_output_hash: Mapped[str | None] = mapped_column(
+        String(64),
+        nullable=True,
+        index=True,
+    )
+    attempt_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    last_attempt_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
     external_id: Mapped[str | None] = mapped_column(String(200), nullable=True)
     external_url: Mapped[str | None] = mapped_column(String(1000), nullable=True)
     payload_json: Mapped[str | None] = mapped_column(Text, nullable=True)
