@@ -1,10 +1,9 @@
 <script setup lang="ts">
 import { computed, onMounted } from 'vue'
-import type { HealthResponse, RuntimeStatusResponse, SetupStatusResponse } from '~/types/api'
+import type { HealthResponse, SetupStatusResponse } from '~/types/api'
 
 const backend = useBackendApi()
 const healthState = useClientAsyncState<HealthResponse>()
-const runtimeState = useClientAsyncState<RuntimeStatusResponse>()
 const setupState = useClientAsyncState<SetupStatusResponse>()
 
 const backendTone = computed(() => {
@@ -16,12 +15,12 @@ const backendTone = computed(() => {
 
 const backendLabel = computed(() => {
   if (healthState.isPending.value) {
-    return 'Backend checking'
+    return 'System checking'
   }
   if (healthState.isError.value) {
-    return 'Backend offline'
+    return 'System offline'
   }
-  return healthState.data.value?.status === 'ok' ? 'Backend live' : 'Backend unknown'
+  return healthState.data.value?.status === 'ok' ? 'System live' : 'System unknown'
 })
 
 const workflowTone = computed(() => {
@@ -43,18 +42,57 @@ const workflowLabel = computed(() => {
     : 'Workflow pending'
 })
 
-const runtime = computed(() => runtimeState.data.value)
+const deliveryTone = computed(() => {
+  if (setupState.isError.value) {
+    return 'danger'
+  }
+  if (setupState.isPending.value) {
+    return 'warning'
+  }
+  return setupState.data.value?.readiness.delivery_ready ? 'success' : 'warning'
+})
+
+const deliveryLabel = computed(() => {
+  if (setupState.isPending.value) {
+    return 'Delivery checking'
+  }
+  if (setupState.isError.value) {
+    return 'Delivery unknown'
+  }
+  return setupState.data.value?.readiness.delivery_ready ? 'Delivery ready' : 'Delivery pending'
+})
+
+const processingTone = computed(() => {
+  if (setupState.isError.value) {
+    return 'danger'
+  }
+  if (setupState.isPending.value) {
+    return 'warning'
+  }
+  return setupState.data.value?.readiness.analysis_ready ? 'success' : 'warning'
+})
+
+const processingLabel = computed(() => {
+  if (setupState.isPending.value) {
+    return 'Processing checking'
+  }
+  if (setupState.isError.value) {
+    return 'Processing unknown'
+  }
+  return setupState.data.value?.readiness.analysis_ready
+    ? 'Processing ready'
+    : 'Processing pending'
+})
+
 const isRefreshing = computed(
   () =>
     healthState.isPending.value ||
-    runtimeState.isPending.value ||
     setupState.isPending.value
 )
 
 async function refreshStatus() {
   await Promise.all([
     healthState.execute(() => backend.getHealth()),
-    runtimeState.execute(() => backend.getRuntimeStatus()),
     setupState.execute(() => backend.getSetupStatus())
   ])
 }
@@ -65,24 +103,12 @@ onMounted(() => {
 </script>
 
 <template>
-  <section class="shell-status-strip" aria-label="Runtime status">
+  <section class="shell-status-strip" aria-label="System status">
     <div class="status-cluster">
       <AppStatusPill :label="backendLabel" :tone="backendTone" />
       <AppStatusPill :label="workflowLabel" :tone="workflowTone" />
-      <AppStatusPill
-        :label="runtime?.runtime_profile ?? 'Runtime local-dev'"
-        tone="neutral"
-      />
-      <AppStatusPill :label="`Queue ${runtime?.queue_mode ?? 'local'}`" tone="neutral" />
-      <AppStatusPill :label="`Agent ${runtime?.agent_runtime ?? 'local'}`" tone="neutral" />
-      <AppStatusPill
-        :label="`Slack ${runtime?.slack_delivery_mode ?? 'fake'}`"
-        :tone="runtime?.slack_configured ? 'success' : 'warning'"
-      />
-      <AppStatusPill
-        :label="`Ticket ${runtime?.ticket_delivery_mode ?? 'fake'}`"
-        :tone="runtime?.ticket_configured ? 'success' : 'warning'"
-      />
+      <AppStatusPill :label="processingLabel" :tone="processingTone" />
+      <AppStatusPill :label="deliveryLabel" :tone="deliveryTone" />
     </div>
 
     <button

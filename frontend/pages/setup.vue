@@ -8,7 +8,7 @@ import type {
   SetupStatusResponse
 } from '~/types/api'
 
-type ReadinessTone = 'success' | 'warning' | 'danger'
+type ReadinessTone = 'neutral' | 'success' | 'warning' | 'danger'
 
 type ReadinessItem = {
   label: string
@@ -77,7 +77,7 @@ const pageStatusLabel = computed(() => {
     return 'Refreshing'
   }
   if (pageTone.value === 'danger') {
-    return 'Backend unavailable'
+    return 'System unavailable'
   }
   return setup.value?.readiness.full_workflow_ready ? 'Workflow ready' : 'Workflow pending'
 })
@@ -86,14 +86,14 @@ const readinessItems = computed<ReadinessItem[]>(() => {
   const current = setup.value
   return [
     {
-      label: 'Backend',
+      label: 'System',
       value: healthState.data.value?.status === 'ok' ? 'Reachable' : 'Unavailable',
       tone: healthState.data.value?.status === 'ok' ? 'success' : 'danger'
     },
     {
-      label: 'Runtime',
-      value: current?.runtime.runtime_profile ?? 'Unknown',
-      tone: current ? 'success' : 'warning'
+      label: 'Automation',
+      value: current?.readiness.analysis_ready ? 'Ready' : 'Pending',
+      tone: current?.readiness.analysis_ready ? 'success' : 'warning'
     },
     {
       label: 'Repository',
@@ -118,17 +118,6 @@ const readinessItems = computed<ReadinessItem[]>(() => {
   ]
 })
 
-const modeItems = computed(() => {
-  const runtime = setup.value?.runtime
-  return [
-    ['Queue', runtime?.queue_mode ?? 'unknown'],
-    ['Agent', runtime?.agent_runtime ?? 'unknown'],
-    ['Storage', runtime?.storage_mode ?? 'unknown'],
-    ['Slack', runtime?.slack_delivery_mode ?? 'unknown'],
-    ['Ticket', runtime?.ticket_delivery_mode ?? 'unknown']
-  ]
-})
-
 const connectionItems = computed<ReadinessItem[]>(() => {
   const current = setup.value
   return [
@@ -140,23 +129,23 @@ const connectionItems = computed<ReadinessItem[]>(() => {
       tone: current?.repository ? 'success' : 'warning'
     },
     {
-      label: 'Repository sync job',
-      value: current?.latest_repo_sync_job?.status ?? 'No sync job',
+      label: 'Repository sync',
+      value: current?.latest_repo_sync_job?.status ?? 'Not started',
       tone: statusTone(current?.latest_repo_sync_job?.status)
     },
     {
       label: 'Repository snapshot',
-      value: shortCommit(current?.latest_repository_snapshot?.commit_sha) ?? 'No snapshot',
+      value: current?.latest_repository_snapshot ? 'Available' : 'Not available',
       tone: current?.latest_repository_snapshot ? 'success' : 'warning'
     },
     {
-      label: 'Loki connection',
+      label: 'Log source',
       value: current?.loki?.name ?? 'Not configured',
       tone: current?.loki ? 'success' : 'warning'
     },
     {
-      label: 'Loki credentials',
-      value: current?.readiness.loki_credentials_configured ? 'Configured' : 'Missing',
+      label: 'Log access',
+      value: current?.readiness.loki_credentials_configured ? 'Ready' : 'Pending',
       tone: current?.readiness.loki_credentials_configured ? 'success' : 'warning'
     }
   ]
@@ -167,23 +156,71 @@ const deliveryItems = computed<ReadinessItem[]>(() => {
   return [
     {
       label: 'Slack',
-      value: deliveryValue(current?.slack.mode, current?.slack.configured),
+      value: current?.slack.configured ? 'Configured' : 'Pending',
       tone: current?.slack.configured ? 'success' : 'warning'
     },
     {
       label: 'Ticket',
-      value: deliveryValue(current?.ticket.mode, current?.ticket.configured),
+      value: current?.ticket.configured ? 'Configured' : 'Pending',
       tone: current?.ticket.configured ? 'success' : 'warning'
     }
   ]
 })
 
-const workerItems = computed(() => {
-  const automation = setup.value?.worker_automation
-  return automation?.required_workers.length
-    ? automation.required_workers
-    : ['repo sync worker', 'incident analysis worker', 'incident delivery worker']
+const automationItems = computed<ReadinessItem[]>(() => {
+  const current = setup.value
+  return [
+    {
+      label: 'Repository context',
+      value: current?.readiness.repository_synced ? 'Available' : 'Waiting',
+      tone: current?.readiness.repository_synced ? 'success' : 'warning'
+    },
+    {
+      label: 'Detection',
+      value: current?.readiness.detection_ready ? 'Ready' : 'Pending',
+      tone: current?.readiness.detection_ready ? 'success' : 'warning'
+    },
+    {
+      label: 'Analysis',
+      value: current?.readiness.analysis_ready ? 'Ready' : 'Pending',
+      tone: current?.readiness.analysis_ready ? 'success' : 'warning'
+    },
+    {
+      label: 'Delivery',
+      value: current?.readiness.delivery_ready ? 'Ready' : 'Pending',
+      tone: current?.readiness.delivery_ready ? 'success' : 'warning'
+    }
+  ]
 })
+
+const configurationItems = computed<ReadinessItem[]>(() => {
+  const current = setup.value
+  return [
+    {
+      label: 'Repositories',
+      value: `${githubConnections.value.length} connected`,
+      tone: githubConnections.value.length > 0 ? 'success' : 'warning'
+    },
+    {
+      label: 'Log sources',
+      value: `${lokiConnections.value.length} connected`,
+      tone: lokiConnections.value.length > 0 ? 'success' : 'warning'
+    },
+    {
+      label: 'Snapshot',
+      value: current?.latest_repository_snapshot
+        ? shortCommit(current.latest_repository_snapshot.commit_sha) ?? 'Available'
+        : 'Not available',
+      tone: current?.latest_repository_snapshot ? 'success' : 'warning'
+    },
+    {
+      label: 'Latest update',
+      value: updatedAt.value,
+      tone: current ? 'neutral' : 'warning'
+    }
+  ]
+})
+
 const setupStateItems = computed(() => [
   {
     label: 'Loading',
@@ -211,7 +248,7 @@ const updatedAt = computed(() => {
   const timestamp =
     setup.value?.latest_repo_sync_job?.updated_at ??
     setup.value?.latest_repository_snapshot?.updated_at
-  return timestamp ? formatDateTime(timestamp) : 'Awaiting backend state'
+  return timestamp ? formatDateTime(timestamp) : 'Awaiting status update'
 })
 
 async function refreshSetup() {
@@ -285,11 +322,6 @@ function statusTone(status?: string | null): ReadinessTone {
     return 'danger'
   }
   return 'warning'
-}
-
-function deliveryValue(mode?: string, configured?: boolean): string {
-  const modeLabel = mode ?? 'unknown'
-  return configured ? `${modeLabel} configured` : `${modeLabel} pending`
 }
 
 function shortCommit(commitSha?: string | null): string | null {
@@ -574,22 +606,6 @@ onMounted(() => {
     <div class="setup-grid">
       <article class="glass-panel setup-panel">
         <div class="section-heading">
-          <h2>Runtime modes</h2>
-          <AppStatusPill
-            :label="setup?.runtime.environment ?? readinessState.data.value?.environment ?? 'local'"
-            tone="neutral"
-          />
-        </div>
-        <div class="mode-grid">
-          <div v-for="[label, value] in modeItems" :key="label" class="mode-tile">
-            <span>{{ label }}</span>
-            <strong>{{ value }}</strong>
-          </div>
-        </div>
-      </article>
-
-      <article class="glass-panel setup-panel">
-        <div class="section-heading">
           <h2>Workflow readiness</h2>
           <AppStatusPill
             :label="setup?.readiness.full_workflow_ready ? 'Complete' : 'Staged'"
@@ -602,6 +618,23 @@ onMounted(() => {
             :key="item.label"
             class="readiness-row"
           >
+            <span class="state-dot" :class="`state-dot--${item.tone}`" />
+            <span>{{ item.label }}</span>
+            <strong>{{ item.value }}</strong>
+          </div>
+        </div>
+      </article>
+
+      <article class="glass-panel setup-panel">
+        <div class="section-heading">
+          <h2>Automation readiness</h2>
+          <AppStatusPill
+            :label="setup?.readiness.analysis_ready ? 'Ready' : 'Pending'"
+            :tone="setup?.readiness.analysis_ready ? 'success' : 'warning'"
+          />
+        </div>
+        <div class="readiness-list">
+          <div v-for="item in automationItems" :key="item.label" class="readiness-row">
             <span class="state-dot" :class="`state-dot--${item.tone}`" />
             <span>{{ item.label }}</span>
             <strong>{{ item.value }}</strong>
@@ -630,20 +663,18 @@ onMounted(() => {
 
       <article class="glass-panel setup-panel">
         <div class="section-heading">
-          <h2>Worker automation</h2>
+          <h2>Configuration summary</h2>
           <AppStatusPill
-            :label="setup?.worker_automation.execution_mode ?? 'terminal_driven'"
-            tone="neutral"
+            :label="setup?.readiness.full_workflow_ready ? 'Complete' : 'In progress'"
+            :tone="setup?.readiness.full_workflow_ready ? 'success' : 'warning'"
           />
         </div>
-        <div class="worker-list">
-          <div v-for="worker in workerItems" :key="worker" class="worker-chip">
-            {{ worker }}
+        <div class="readiness-list">
+          <div v-for="item in configurationItems" :key="item.label" class="readiness-row">
+            <span class="state-dot" :class="`state-dot--${item.tone}`" />
+            <span>{{ item.label }}</span>
+            <strong>{{ item.value }}</strong>
           </div>
-        </div>
-        <div class="readiness-meta-row">
-          <span>Latest backend state</span>
-          <strong>{{ updatedAt }}</strong>
         </div>
       </article>
     </div>

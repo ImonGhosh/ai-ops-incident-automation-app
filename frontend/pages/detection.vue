@@ -67,7 +67,7 @@ const pageStatusLabel = computed(() => {
   if (!lokiConnection.value) {
     return 'No Loki source'
   }
-  return detectionState.data.value ? 'Detection complete' : 'Manual bounded run'
+  return detectionState.data.value ? 'Detection complete' : 'Ready to scan'
 })
 
 const detectionWindowLabel = computed(
@@ -104,7 +104,7 @@ const lastRunItems = computed(() => {
     ['Fingerprints', String(result?.fingerprint_count ?? 0)],
     ['Created incidents', String(result?.created_incident_ids.length ?? 0)],
     ['Updated incidents', String(result?.updated_incident_ids.length ?? 0)],
-    ['Analysis jobs', String(result?.analysis_job_ids.length ?? 0)]
+    ['Analysis queued', String(result?.analysis_job_ids.length ?? 0)]
   ]
 })
 
@@ -117,7 +117,7 @@ const resultStateLabel = computed(() => {
     return 'No matching logs were returned for this bounded window.'
   }
   if (result.created_incident_ids.length > 0) {
-    return 'New incidents were created and analysis jobs were queued.'
+    return 'New incidents were created and background analysis was queued.'
   }
   if (result.updated_incident_ids.length > 0) {
     return 'Existing incidents were updated by deduplication.'
@@ -153,12 +153,6 @@ const detectionResultGroups = computed<DetectionResultGroup[]>(() => {
       empty: 'No existing incidents updated.',
       values: result?.updated_incident_ids ?? [],
       tone: 'warning'
-    },
-    {
-      title: 'Queued analysis jobs',
-      empty: 'No analysis jobs queued.',
-      values: result?.analysis_job_ids ?? [],
-      tone: 'neutral'
     }
   ]
 })
@@ -167,7 +161,7 @@ const detectionStateItems = computed(() => {
   return [
     {
       label: 'Queued',
-      value: result?.analysis_job_ids.length ? `${result.analysis_job_ids.length} jobs` : 'No jobs',
+      value: result?.analysis_job_ids.length ? `${result.analysis_job_ids.length} analyses` : 'Clear',
       tone: result?.analysis_job_ids.length ? 'warning' : 'neutral'
     },
     {
@@ -233,7 +227,7 @@ onMounted(() => {
     <header class="page-header">
       <div>
         <p class="eyebrow">Detection</p>
-        <h1>Loki incident trigger</h1>
+        <h1>Log incident detection</h1>
       </div>
       <div class="page-actions">
         <AppStatusPill :label="pageStatusLabel" :tone="pageTone" />
@@ -284,14 +278,14 @@ onMounted(() => {
       <article class="data-card">
         <p class="metric-label">Mode</p>
         <p class="metric-value">{{ detectionMode }}</p>
-        <p class="metric-note">Manual local run; workers remain terminal-driven</p>
+        <p class="metric-note">Background analysis follows matching logs</p>
       </article>
     </div>
 
     <article class="glass-panel">
       <div class="section-heading">
         <h2>Manual bounded detection</h2>
-        <AppStatusPill label="Analysis queues after match" tone="warning" />
+        <AppStatusPill label="Background analysis after match" tone="warning" />
       </div>
 
       <form class="detection-form" @submit.prevent="runDetection">
@@ -396,13 +390,13 @@ onMounted(() => {
           </strong>
         </div>
         <div class="result-stat">
-          <span>Analysis jobs</span>
+          <span>Analysis queued</span>
           <strong>{{ detectionState.data.value?.analysis_job_ids.length ?? 0 }}</strong>
         </div>
       </div>
 
       <div v-if="!detectionState.data.value" class="empty-state-row detection-empty-state">
-        Run a bounded Loki detection to inspect created incidents, deduplicated updates, and queued analysis jobs.
+        Run a bounded Loki detection to inspect created incidents, deduplicated updates, and queued analysis.
       </div>
 
       <div v-else class="detection-result-groups">

@@ -130,14 +130,13 @@ a {
 }
 
 .nav-link {
-  display: grid;
-  gap: 2px;
-  min-height: 54px;
-  align-content: center;
+  display: flex;
+  min-height: 44px;
+  align-items: center;
   border: 1px solid transparent;
   border-radius: 8px;
   color: var(--color-ink-muted);
-  padding: 9px 10px;
+  padding: 0 12px;
 }
 
 .nav-link.router-link-active {
@@ -147,14 +146,10 @@ a {
   box-shadow: 0 8px 22px rgba(16, 20, 23, 0.08);
 }
 
-.nav-section {
-  font-size: 11px;
-  font-weight: 600;
-}
-
 .nav-label {
   font-size: 14px;
   font-weight: 600;
+  line-height: 1.25;
 }
 
 .sidebar-footer {
@@ -200,6 +195,14 @@ a {
 }
 
 .shell-status-strip {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  min-width: 0;
+}
+
+.shell-topbar-actions {
   display: flex;
   align-items: center;
   justify-content: flex-end;
@@ -1397,6 +1400,71 @@ h2 {
   white-space: nowrap;
 }
 
+.diagnostic-table {
+  display: grid;
+  overflow: hidden;
+  border: 1px solid var(--color-border-muted);
+  border-radius: 8px;
+  background: var(--color-glass-strong);
+}
+
+.diagnostic-row {
+  display: grid;
+  grid-template-columns:
+    minmax(80px, 0.45fr)
+    minmax(140px, 0.8fr)
+    minmax(180px, 1.2fr)
+    minmax(90px, 0.5fr)
+    minmax(160px, 1fr)
+    minmax(120px, 0.65fr);
+  gap: 10px;
+  align-items: center;
+  min-height: 46px;
+  border-top: 1px solid var(--color-border-muted);
+  color: var(--color-ink-muted);
+  font-size: 13px;
+  padding: 0 12px;
+}
+
+.diagnostic-row:first-child {
+  border-top: 0;
+}
+
+.diagnostic-row--head {
+  min-height: 40px;
+  color: var(--color-ink);
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+}
+
+.diagnostic-row span,
+.diagnostic-row code {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.diagnostic-row code,
+.diagnostic-json {
+  font-family: "IBM Plex Mono", "SFMono-Regular", Consolas, monospace;
+}
+
+.diagnostic-json {
+  overflow: auto;
+  max-height: 260px;
+  margin: 0;
+  border: 1px solid var(--color-border-muted);
+  border-radius: 8px;
+  background: var(--color-glass-strong);
+  color: var(--color-ink);
+  font-size: 12px;
+  line-height: 1.5;
+  padding: 12px;
+  white-space: pre-wrap;
+}
+
 .empty-state-row {
   display: grid;
   min-height: 48px;
@@ -1729,6 +1797,16 @@ h2 {
   background: var(--color-glass-strong);
 }
 
+.dev-mode-toggle {
+  white-space: nowrap;
+}
+
+.dev-mode-toggle--active {
+  border-color: rgba(36, 120, 212, 0.28);
+  background: rgba(36, 120, 212, 0.12);
+  color: var(--color-running);
+}
+
 .button-primary:hover,
 .button-secondary:hover {
   background: #ffffff;
@@ -1774,6 +1852,7 @@ h2 {
   .shell-topbar,
   .page-header,
   .page-actions,
+  .shell-topbar-actions,
   .section-actions,
   .shell-status-strip {
     align-items: flex-start;
@@ -1797,6 +1876,7 @@ h2 {
   .metric-bar-row,
   .metric-ring-grid,
   .metric-failure-row,
+  .diagnostic-row,
   .analysis-layout,
   .analysis-list-row,
   .manual-action-grid,

@@ -71,7 +71,6 @@ const analysisTone = computed<StatusTone>(() => {
 const metadataItems = computed(() => {
   const current = incident.value
   return [
-    ['Incident ID', current?.id ?? incidentId.value],
     ['Service', current?.service_name ?? 'Not available'],
     ['Environment', current?.environment ?? 'Not available'],
     ['Severity', current?.severity ?? 'Not available'],
@@ -86,8 +85,8 @@ const sourceItems = computed(() => {
   const current = incident.value
   return [
     ['Fingerprint', current?.fingerprint ?? 'Not available'],
-    ['Repository connection', current?.repository_connection_id ?? 'Not linked'],
-    ['Log connection', current?.source_log_connection_id ?? 'Not linked'],
+    ['Repository context', current?.repository_connection_id ? 'Linked' : 'Not linked'],
+    ['Log evidence', current?.source_log_connection_id ? 'Linked' : 'Not linked'],
     ['Created', formatDateTime(current?.created_at)],
     ['Updated', formatDateTime(current?.updated_at)]
   ]
@@ -118,8 +117,7 @@ const deliverySummaryItems = computed(() => {
   return [
     ['Overall status', state?.overall_status ?? 'not_started'],
     ['Slack status', state?.slack?.status ?? 'not_started'],
-    ['Ticket status', state?.ticket?.status ?? 'not_started'],
-    ['Incident ID', state?.incident_id ?? incidentId.value]
+    ['Ticket status', state?.ticket?.status ?? 'not_started']
   ]
 })
 
@@ -407,8 +405,8 @@ onMounted(() => {
               {{ analyzeActionState.isPending.value ? 'Analyzing' : analyzeButtonLabel }}
             </button>
             <div class="manual-action-status">
-              <span>Last job</span>
-              <strong>{{ latestAnalyzeResult?.job_id ?? 'No manual run' }}</strong>
+              <span>Last run</span>
+              <strong>{{ latestAnalyzeResult?.status ?? 'No manual run' }}</strong>
             </div>
           </section>
 

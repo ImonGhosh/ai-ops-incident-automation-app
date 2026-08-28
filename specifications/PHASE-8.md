@@ -14,9 +14,9 @@ Phase 8 turns that backend into a desktop browser experience using Nuxt 3, Vue, 
 - Repository and incident artifacts stay on the local filesystem.
 - The agent runtime is `LocalAgentRuntime`.
 - Slack and ticket delivery may be fake or real depending backend `.env`.
-- Workers are run from terminals, not controlled by the UI.
+- Background workers are run outside the UI. In local Phase 8 testing they are terminal processes, while later phases may run them as cloud services.
 
-The UI should present the workflow as background automation. In local development, that automation is powered by terminal-driven workers. In production, the same UI model should work when those workers become SQS, Lambda, AgentCore, and cloud-triggered processes.
+The main UI should present the workflow as background automation without exposing the execution model. In local development, that automation is powered by terminal-driven workers. In production, the same UI model should work when those workers become SQS, Lambda, AgentCore, and cloud-triggered processes.
 
 ## Product Behavior
 
@@ -39,19 +39,19 @@ Manual controls in Phase 8:
 - Trigger or retry incident delivery.
 - Refresh status views.
 
-When the local workers are running, manual Loki detection should be able to start the full asynchronous cycle:
+When background workers are running, manual Loki detection should be able to start the full asynchronous cycle:
 
 ```text
 manual Loki detection
   -> create or update incidents
   -> enqueue incident analysis jobs
-  -> terminal-run analysis worker processes jobs
+  -> background analysis worker processes jobs
   -> successful analysis queues delivery jobs
-  -> terminal-run delivery worker processes jobs
+  -> background delivery worker processes jobs
   -> dashboard shows incident, analysis, and delivery links
 ```
 
-If workers are not running, the UI should still show queued jobs and pending states clearly.
+If workers are not running, the main UI should still show queued and pending states clearly without assuming whether the worker runtime is local or cloud-hosted.
 
 ## Local Runtime Model
 
@@ -69,7 +69,7 @@ Nuxt dashboard
       -> terminal-run incident delivery worker
 ```
 
-The UI should not start or stop OS processes in Phase 8. It should show runtime mode, worker-dependent queued states, and job progress from backend APIs.
+The UI should not start or stop OS processes in Phase 8. The main product UI should show user-relevant background processing states and job progress from backend APIs, while local runtime details should be reserved for Development Mode.
 
 ## Setup Strategy
 
@@ -100,9 +100,29 @@ For Phase 8, local secrets remain backend-owned through `.env`. The dashboard ca
 
 Slack and ticket setup in Phase 8 should show configured/not configured status and the active delivery mode. If additional backend support is needed, add safe status endpoints that never return raw secrets.
 
-## Dev Mode Switching
+## Development Mode
 
-Phase 8 should clean up runtime mode visibility and configuration.
+Phase 8 should keep the primary dashboard polished and production-like. Backend/runtime details that are useful for local testing should move into a dedicated Development Mode area instead of appearing throughout the main workflow screens.
+
+The main UI must remain fully useful when Development Mode is disabled. It should show readiness, required user actions, queued/processing/completed/failed states, incident details, analysis results, delivery links, and metrics using product-oriented language.
+
+Development Mode should be an explicit diagnostic workspace for testers and developers. When enabled, expose a separate navigation tab called `Development Mode` that can show:
+
+- backend health, readiness, and version
+- runtime profile and environment
+- queue mode
+- agent runtime
+- storage mode
+- Slack and ticket delivery modes
+- GitHub and Loki connection IDs
+- repository snapshot IDs, commit metadata, and internal sync state
+- job IDs, job payloads, resource IDs, queue message IDs, and raw errors
+- worker model and required local workers
+- local Phase 8 notes such as workers being run from terminals
+
+Do not let Development Mode become required for normal operation. A user should be able to complete setup, sync repositories, run detection, inspect incidents, retry analysis/delivery, and review metrics from the main UI without enabling it.
+
+Low-level runtime configuration should still be exposed safely by the backend for Development Mode.
 
 Add an explicit backend runtime profile/status concept, exposed to the frontend through a read-only endpoint such as:
 
@@ -168,12 +188,12 @@ The frontend should be designed as an operational dashboard, not a marketing sit
 Show:
 
 - backend reachability
-- runtime profile and modes
+- product readiness
 - GitHub repository connection status
 - Loki connection status
 - latest repository sync status
-- Slack delivery mode/status
-- ticket delivery mode/status
+- Slack delivery readiness/status
+- ticket delivery readiness/status
 - full workflow readiness
 
 Actions:
@@ -217,7 +237,7 @@ Actions:
 - run manual bounded Loki detection
 - refresh incidents/jobs
 
-The UI should communicate that once workers are running, detection flows into analysis and delivery automatically.
+The UI should communicate that detection flows into analysis and delivery through background processing.
 
 ### Incidents
 
@@ -319,8 +339,32 @@ If a dedicated metrics API does not exist yet, compute first-pass metrics client
 23. Add manual analyze and manual deliver actions as retry/debug controls.
 24. Build metrics view for detected incidents, severity distribution, incident status distribution, analysis completed/failed counts, notifications sent, tickets created, and delivery failures.
 25. Add loading, error, empty, queued, running, failed, and completed states across all workflows.
-26. Keep worker execution terminal-driven and make pending queued states clear when workers are not running.
+26. Keep the main UI runtime-agnostic and production-clean, move backend/runtime/worker diagnostics into an explicit Development Mode tab, and ensure queued/pending background-processing states remain clear without exposing local terminal-worker details in primary workflows.
 27. Validate the local workflow in a desktop browser against FastAPI and terminal-driven workers.
+
+## UI Optimization
+
+After the Phase 8 local UI workflow has been validated end to end, keep Phase 8 open for an additional UI polish pass. The goal is to make the dashboard more intuitive, production-like, and easier to scan without changing the underlying backend workflow.
+
+This optimization pass should:
+
+- review unintuitive labels, button text, status names, empty states, and helper copy across the main dashboard
+- ground visual refinements in `specifications/design.md` so the UI remains consistent and non-generic
+- keep backend/runtime/worker implementation details inside Development Mode
+- preserve full user value in the primary UI when Development Mode is disabled
+- improve information hierarchy, spacing, section titles, and workflow guidance where the current UI still feels too technical or unclear
+- avoid broad redesigns that would invalidate the already working Phase 8 local test flow
+
+### Tab-By-Tab Optimization Tasks
+
+- **Layout & Navigation:** Polish the app shell, sidebar, top status strip, page headers, navigation labels, and Development Mode toggle so the dashboard feels cohesive, production-like, and easy to orient in.
+- **Overview:** Improve the first screen as an operational command view: readiness, active workflow state, recent incident signal, delivery health, and the next useful action should be clear at a glance.
+- **Setup:** Clarify the staged readiness flow for backend, repository, Loki, repository sync, Slack, and ticketing without exposing secrets or local runtime internals.
+- **Repository:** Make repository connection and sync state easier to scan, with clearer snapshot metadata, sync progress, queued/running/failed states, and an obvious re-sync action.
+- **Detection:** Refine Loki detection controls and results so bounded detection feels like a clear operational workflow that feeds background analysis and delivery.
+- **Incidents:** Optimize the incident table and detail views for triage: stronger filters, clearer severity/status/delivery cues, better summaries, and more readable analysis/evidence sections.
+- **Metrics:** Improve metric hierarchy and chart readability so incident volume, severity, analysis outcomes, and delivery results are understandable without extra interpretation.
+- **Development Mode:** Keep diagnostics useful but isolated: runtime modes, worker notes, IDs, raw job details, and backend status should be available here without leaking into the primary dashboard.
 
 ## Local Test Flow
 

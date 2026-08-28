@@ -53,22 +53,19 @@ const syncJobDisplay = computed(() => {
   if (jobDetail.value) {
     return {
       id: jobDetail.value.id,
-      status: jobDetail.value.status,
-      messageId: jobDetail.value.sqs_message_id ?? 'local queue'
+      status: jobDetail.value.status
     }
   }
   if (queuedSyncJob.value) {
     return {
       id: queuedSyncJob.value.job_id,
-      status: queuedSyncJob.value.status,
-      messageId: queuedSyncJob.value.sqs_message_id ?? 'local queue'
+      status: queuedSyncJob.value.status
     }
   }
   if (latestJob.value) {
     return {
       id: latestJob.value.id,
-      status: latestJob.value.status,
-      messageId: latestJob.value.error_message ?? 'tracked by backend'
+      status: latestJob.value.status
     }
   }
   return null
@@ -120,13 +117,6 @@ const syncStateItems = computed(() => {
       tone: status === 'failed' || status === 'cancelled' ? 'danger' : 'neutral'
     }
   ]
-})
-
-const workerItems = computed(() => {
-  const automation = setup.value?.worker_automation
-  return automation?.required_workers.length
-    ? automation.required_workers.filter((worker) => worker.includes('repo'))
-    : ['repo sync worker']
 })
 
 async function refreshRepository() {
@@ -251,7 +241,7 @@ onMounted(() => {
       <article class="data-card">
         <p class="metric-label">Latest sync</p>
         <p class="metric-value">{{ latestJob?.status ?? queuedSyncJob?.status ?? 'None' }}</p>
-        <p class="metric-note">{{ latestJob?.id ?? queuedSyncJob?.job_id ?? 'No sync job queued' }}</p>
+        <p class="metric-note">Background processing</p>
       </article>
       <article class="data-card">
         <p class="metric-label">Snapshot</p>
@@ -285,8 +275,8 @@ onMounted(() => {
           </div>
           <div class="readiness-row">
             <span class="state-dot" :class="repository ? 'state-dot--success' : 'state-dot--warning'" />
-            <span>Last sync job</span>
-            <strong>{{ repository?.last_sync_job_id ?? 'No job recorded' }}</strong>
+            <span>Sync history</span>
+            <strong>{{ repository?.last_sync_job_id ? 'Available' : 'No sync yet' }}</strong>
           </div>
           <div class="readiness-row">
             <span class="state-dot" :class="repository ? 'state-dot--success' : 'state-dot--warning'" />
@@ -311,7 +301,7 @@ onMounted(() => {
           <div class="readiness-row">
             <span class="state-dot" :class="`state-dot--${statusTone(latestSnapshot?.status)}`" />
             <span>Commit</span>
-            <strong>{{ latestSnapshot?.commit_sha ?? 'No snapshot commit' }}</strong>
+            <strong>{{ shortCommit(latestSnapshot?.commit_sha) }}</strong>
           </div>
           <div class="readiness-row">
             <span class="state-dot" :class="`state-dot--${statusTone(latestSnapshot?.status)}`" />
@@ -334,7 +324,7 @@ onMounted(() => {
 
     <div class="glass-panel">
       <div class="section-heading">
-        <h2>Sync queue</h2>
+        <h2>Sync progress</h2>
         <div class="section-actions">
           <AppStatusPill
             :label="syncJobDisplay?.status ?? 'Idle'"
@@ -346,7 +336,7 @@ onMounted(() => {
             :disabled="!selectedJobId || jobDetailState.isPending.value"
             @click="refreshSelectedJob()"
           >
-            {{ jobDetailState.isPending.value ? 'Checking' : 'Refresh job' }}
+            {{ jobDetailState.isPending.value ? 'Checking' : 'Refresh progress' }}
           </button>
         </div>
       </div>
@@ -367,22 +357,22 @@ onMounted(() => {
 
       <div class="sync-queue-grid">
         <div class="queue-card">
-          <span>Job ID</span>
-          <strong>{{ syncJobDisplay?.id ?? 'No active sync request' }}</strong>
+          <span>Request</span>
+          <strong>{{ syncJobDisplay?.status ?? 'No active sync request' }}</strong>
+          <AppStatusPill label="Background processing" tone="neutral" />
+        </div>
+        <div class="queue-card">
+          <span>Snapshot</span>
+          <strong>{{ latestSnapshot ? shortCommit(latestSnapshot.commit_sha) : 'Awaiting snapshot' }}</strong>
           <AppStatusPill
-            :label="jobDetail?.job_type ?? 'repo_sync'"
-            tone="neutral"
+            :label="latestSnapshot?.status ?? 'Pending'"
+            :tone="statusTone(latestSnapshot?.status)"
           />
         </div>
         <div class="queue-card">
-          <span>Queue message</span>
-          <strong>{{ syncJobDisplay?.messageId ?? 'No message yet' }}</strong>
-          <AppStatusPill label="Local queue mode" tone="neutral" />
-        </div>
-        <div class="queue-card">
-          <span>Worker model</span>
-          <strong>Terminal-driven</strong>
-          <AppStatusPill label="UI does not start workers" tone="neutral" />
+          <span>Latest update</span>
+          <strong>{{ formatDateTime(jobDetail?.updated_at ?? latestJob?.updated_at ?? latestSnapshot?.updated_at) }}</strong>
+          <AppStatusPill label="Tracked" tone="neutral" />
         </div>
       </div>
 
@@ -398,29 +388,8 @@ onMounted(() => {
         </div>
       </div>
 
-      <div class="job-detail-grid">
-        <div class="job-detail-row">
-          <span>Resource</span>
-          <strong>{{ jobDetail?.resource_type ?? latestJob?.resource_type ?? 'repository_connection' }}</strong>
-        </div>
-        <div class="job-detail-row">
-          <span>Resource ID</span>
-          <strong>{{ jobDetail?.resource_id ?? latestJob?.resource_id ?? repository?.id ?? 'Not available' }}</strong>
-        </div>
-        <div class="job-detail-row">
-          <span>Error</span>
-          <strong>{{ jobDetail?.error_message ?? latestJob?.error_message ?? 'None' }}</strong>
-        </div>
-        <div class="job-detail-row">
-          <span>Payload</span>
-          <strong>{{ jobDetail?.payload_json ?? 'Tracked by backend' }}</strong>
-        </div>
-      </div>
-
-      <div class="worker-list sync-worker-list">
-        <div v-for="worker in workerItems" :key="worker" class="worker-chip">
-          {{ worker }}
-        </div>
+      <div v-if="jobDetail?.error_message ?? latestJob?.error_message" class="inline-error sync-error">
+        {{ jobDetail?.error_message ?? latestJob?.error_message }}
       </div>
     </div>
   </section>

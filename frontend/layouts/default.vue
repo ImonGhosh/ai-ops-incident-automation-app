@@ -1,17 +1,26 @@
 <script setup lang="ts">
 const route = useRoute()
+const { isDevelopmentModeEnabled, toggleDevelopmentMode } = useDevelopmentMode()
 
-const navItems = [
-  { to: '/', label: 'Overview', section: 'Dashboard' },
-  { to: '/setup', label: 'Setup', section: 'Readiness' },
-  { to: '/repository', label: 'Repository', section: 'Snapshots' },
-  { to: '/detection', label: 'Detection', section: 'Loki' },
-  { to: '/incidents', label: 'Incidents', section: 'Queue' },
-  { to: '/metrics', label: 'Metrics', section: 'Pulse' }
+const primaryNavItems = [
+  { to: '/', label: 'Overview' },
+  { to: '/setup', label: 'Setup & Readiness' },
+  { to: '/repository', label: 'Code Repository' },
+  { to: '/detection', label: 'Log Incident Detection' },
+  { to: '/incidents', label: 'Incident Queue' },
+  { to: '/metrics', label: 'Metrics Dashboard' }
 ]
 
+const navItems = computed(() => {
+  const items = [...primaryNavItems]
+  if (isDevelopmentModeEnabled.value || route.path === '/development') {
+    items.push({ to: '/development', label: 'Runtime Diagnostics' })
+  }
+  return items
+})
+
 const activeTitle = computed(() => {
-  const active = navItems.find((item) => item.to === route.path)
+  const active = navItems.value.find((item) => item.to === route.path)
   return active ? active.label : 'Dashboard'
 })
 </script>
@@ -26,7 +35,7 @@ const activeTitle = computed(() => {
           <div class="brand-mark">AI</div>
           <div>
             <p class="brand-title">Incident Automation</p>
-            <p class="brand-subtitle">Local operations</p>
+            <p class="brand-subtitle">Operations control</p>
           </div>
         </div>
 
@@ -37,14 +46,13 @@ const activeTitle = computed(() => {
             :to="item.to"
             class="nav-link"
           >
-            <span class="nav-section">{{ item.section }}</span>
             <span class="nav-label">{{ item.label }}</span>
           </NuxtLink>
         </nav>
 
         <div class="sidebar-footer">
           <span class="footer-dot" />
-          <span>Phase 8 local runtime</span>
+          <span>Background processing</span>
         </div>
       </aside>
 
@@ -54,7 +62,17 @@ const activeTitle = computed(() => {
             <p class="eyebrow">AI-Ops control plane</p>
             <h2>{{ activeTitle }}</h2>
           </div>
-          <AppShellStatusStrip />
+          <div class="shell-topbar-actions">
+            <AppShellStatusStrip />
+            <button
+              class="button-secondary dev-mode-toggle"
+              :class="{ 'dev-mode-toggle--active': isDevelopmentModeEnabled }"
+              type="button"
+              @click="toggleDevelopmentMode"
+            >
+              {{ isDevelopmentModeEnabled ? 'Dev Mode On' : 'Dev Mode' }}
+            </button>
+          </div>
         </header>
 
         <slot />

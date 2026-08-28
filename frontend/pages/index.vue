@@ -3,7 +3,7 @@
     <header class="page-header">
       <div>
         <p class="eyebrow">Overview</p>
-        <h1>Local incident automation</h1>
+        <h1>Incident automation</h1>
       </div>
       <AppStatusPill label="Glass operations shell" tone="success" />
     </header>
@@ -15,9 +15,9 @@
         <p class="metric-note">Readiness gates</p>
       </article>
       <article class="data-card">
-        <p class="metric-label">Workers</p>
+        <p class="metric-label">Automation</p>
         <p class="metric-value">4</p>
-        <p class="metric-note">Terminal-driven lanes</p>
+        <p class="metric-note">Background lanes</p>
       </article>
       <article class="data-card">
         <p class="metric-label">Pipeline</p>
@@ -25,9 +25,9 @@
         <p class="metric-note">Detection to delivery stages</p>
       </article>
       <article class="data-card">
-        <p class="metric-label">Runtime</p>
-        <p class="metric-value">Local</p>
-        <p class="metric-note">Queue simulation mode</p>
+        <p class="metric-label">Processing</p>
+        <p class="metric-value">Async</p>
+        <p class="metric-note">Queued workflow</p>
       </article>
     </div>
 
@@ -50,7 +50,7 @@
         <div class="workflow-lane">
           <span class="lane-index">03</span>
           <strong>Analysis queued</strong>
-          <span>Agent runtime</span>
+          <span>Root-cause analysis</span>
         </div>
         <div class="workflow-lane">
           <span class="lane-index">04</span>
