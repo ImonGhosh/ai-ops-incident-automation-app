@@ -6,8 +6,10 @@ This project builds an AI-assisted incident automation system for application op
 
 The target product experience is:
 
+- A user signs in through a browser-friendly authentication provider such as Clerk.
 - A user configures a repository connection from the UI.
 - A user configures a Loki/Grafana log source from the UI.
+- A user configures Slack and ticketing delivery from the UI.
 - The backend keeps repository context available for analysis.
 - Errors from the log source trigger an incident workflow.
 - An agent receives the relevant logs, navigates the repository, gathers evidence, and returns a structured analysis.
@@ -20,11 +22,12 @@ The intended final architecture is a browser-based, serverless, and managed-agen
 Nuxt/Vue TypeScript static dashboard on Cloudflare Pages
   -> API Gateway
       -> FastAPI backend wrapped with Mangum and deployed on AWS Lambda
+          -> Clerk-backed user authentication and backend authorization checks
           -> SQLite locally, managed database later
           -> SQS for asynchronous jobs
-          -> GitHub connection and repo sync endpoints
-          -> Loki connection and incident trigger endpoints
-          -> Slack and ticketing integration endpoints
+          -> tenant/project-scoped GitHub connection and repo sync endpoints
+          -> tenant/project-scoped Loki connection and incident trigger endpoints
+          -> tenant/project-scoped Slack and ticketing integration endpoints
           -> Incident dashboard APIs
               -> AWS AgentCore runtime
                   -> repository workspace mounted from Amazon EFS or S3 Files
@@ -42,13 +45,13 @@ The project also now has a backend control plane under `ai-ops-incident-automati
 
 The completed Phase 6-7 milestone added fake/test delivery adapters, real development Slack delivery, GitHub Issues ticket creation, durable delivery records, idempotency, worker/API delivery entry points, and dashboard-ready delivery state on incident responses. The backend has been manually validated against a real development Slack channel and a real GitHub issue target.
 
-The next priority is Phase 8: build the Nuxt/Vue TypeScript desktop dashboard against the now-complete local backend APIs and delivery integrations.
+The next priority is Phase 8: build the Nuxt/Vue TypeScript desktop dashboard against the now-complete local backend APIs and delivery integrations. A dedicated authentication, tenancy, and UI-driven integration authorization phase will follow Phase 8 before the backend is deployed remotely.
 
 Local development should continue proving the full behavior using:
 
 - FastAPI running with `uvicorn`.
 - SQLite as the local database.
-- SQS as the production-like queue, with `LOCAL_MODE=on` available for local development without AWS access.
+- SQS as the production-like queue, with `QUEUE_MODE=local` available for local development without AWS access.
 - Local filesystem storage under `ai-ops-incident-automation-app/backend/runtime` for cloned repositories and analysis workspaces.
 - Grafana Cloud Loki for log ingestion and querying, with the backend kept compatible with other Loki endpoints later.
 - A local agent runtime behind the same interface that will later call AWS AgentCore.
@@ -63,6 +66,8 @@ Local development should continue proving the full behavior using:
 - Keep the agent behind a small runtime interface so local and AWS AgentCore execution can be swapped without changing core backend behavior.
 - Treat repository workspaces as immutable snapshots by commit where possible.
 - Store secrets outside application code. Use `.env` locally and AWS Secrets Manager in deployment.
+- Keep UI-driven authorization backend-owned. The frontend may initiate connection setup, but the backend must own OAuth callbacks, token exchange, token validation, encrypted storage or Secrets Manager references, revocation, and authorization checks.
+- Add user authentication and tenant/project scoping before exposing credential-management APIs or a remotely reachable backend.
 - Force structured agent output with citations to logs and code files.
 - Build analysis-only first. Automated remediation or PR generation can come later after the root-cause workflow is reliable.
 
@@ -71,6 +76,7 @@ Local development should continue proving the full behavior using:
 - Demo order service in `demo_order_service/`.
 - Loki-compatible log source, using the already verified Grafana Cloud Loki setup first and keeping local/self-hosted Loki possible later.
 - FastAPI backend.
+- Clerk or another browser-friendly authentication provider.
 - Mangum wrapper for Lambda deployment.
 - SQLite for local development.
 - Managed database later, likely PostgreSQL or another AWS-managed option.
@@ -260,7 +266,7 @@ The backend can sync the demo repository into a local workspace and expose safe 
 
 Phase 3 produced a working local repository sync and inspection layer in `ai-ops-incident-automation-app/backend/` with:
 
-- `LOCAL_MODE=on` support so local development can create queued jobs without sending messages to a real SQS queue.
+- Local queue mode support so local development can create queued jobs without sending messages to a real SQS queue.
 - Repository snapshot persistence through a `repository_snapshots` table and service layer.
 - Local workspace management under `backend/runtime/repos/{repo_id}` with `work`, immutable `snapshots/{commit_sha}`, and `current` pointing to the latest synced snapshot.
 - Git clone, fetch, branch checkout, commit resolution, and snapshot export behavior that excludes `.git` internals.
@@ -327,7 +333,7 @@ Phase 4 connected the backend to Grafana Cloud Loki and implemented the local in
 - Deduplication so repeated matching logs update existing incidents instead of creating duplicates.
 - New `POST /api/v1/incidents/detect/loki` API for bounded Loki-backed detection.
 - Local `app.workers.loki_poll_worker` for one-shot or looped polling during development.
-- `LOCAL_MODE=on` support so incident analysis jobs receive synthetic local queue message IDs without AWS SQS.
+- Local queue mode support so incident analysis jobs receive synthetic local queue message IDs without AWS SQS.
 - `backend/local_testing.ipynb` workflow for repo connection, Loki connection, repo sync, manual sync processing, Loki probing, detection API calls, DB inspection, and evidence inspection.
 - Focused tests for Loki client behavior, normalization, fingerprinting, detection service, evidence storage, detection API, polling worker, queue local mode, and previous Phase 2/3 behavior.
 
@@ -561,6 +567,8 @@ Build the Vue TypeScript + Nuxt desktop web dashboard after the backend workflow
 
 The frontend should be a client-side/static dashboard, not an SSR product site. The production target is a Nuxt static build hosted on Cloudflare Pages, with the backend base URL configured through environment/runtime configuration.
 
+Phase 8 should make the UI look and behave like the final operational dashboard even though the runtime remains local. Local workers are started from terminals during this phase, but the UI should represent them as background automation so the same dashboard mental model works later when workers are cloud-managed.
+
 ### Goals
 
 - Create a dedicated Nuxt 3 frontend application using Vue and TypeScript.
@@ -569,12 +577,31 @@ The frontend should be a client-side/static dashboard, not an SSR product site. 
 - Configure backend API base URL by environment, for example:
   - local: `http://127.0.0.1:{backend_port}`
   - production: API Gateway URL or custom API domain
-- Build setup screens for:
+- Add backend CORS support for local Nuxt development origins.
+- Add a clean runtime profile/status configuration so the dashboard can show:
+  - runtime profile, such as `local-dev`
+  - queue mode, such as local queue simulation now and SQS later
+  - agent runtime, such as local runtime now and AgentCore later
+  - storage mode, such as local filesystem now and cloud storage later
+  - Slack and ticket delivery modes, such as fake or real
+- Build setup/readiness screens for:
   - GitHub repository connection
   - Loki/log source connection
-  - Slack connection
-  - ticketing platform connection
-- Build repository sync status views.
+  - Slack delivery configuration status
+  - ticketing platform delivery configuration status
+- Treat repository and Loki setup as required for detection and analysis.
+- Treat Slack and ticket setup as required only for external delivery.
+- Keep local secrets in backend `.env` for this phase; full UI-driven OAuth and secret lifecycle management moves to Phase 9.
+- Build repository sync status views and allow user-triggered repo re-sync on demand.
+- Build manual Loki detection controls for bounded local testing.
+- Ensure manual Loki detection can drive the normal asynchronous workflow when workers are running:
+  - detect logs
+  - create or update incidents
+  - enqueue analysis
+  - analysis worker processes analysis
+  - delivery worker sends Slack/ticket output
+  - dashboard reflects each state transition
+- Keep manual analyze and manual deliver controls as retry/debug actions.
 - Build incident list and incident detail views.
 - Show:
   - incident status
@@ -594,35 +621,84 @@ The frontend should be a client-side/static dashboard, not an SSR product site. 
 - Add desktop-oriented navigation, tables, filters, detail panels, and status views.
 - Add API client utilities with typed request/response models.
 - Add local error/loading/empty states for all dashboard workflows.
-- Test in desktop browsers against the local FastAPI backend.
+- Test in desktop browsers against the local FastAPI backend and terminal-driven local workers.
 
-### Local Frontend Notes
+### Local Worker Model
 
-- During development, run the Nuxt dev server separately from FastAPI.
-- If the demo app uses port `8000`, run the AI-Ops backend on another port such as `8001`.
-- The frontend should call the backend through a configurable public API base URL.
-- The FastAPI backend should allow CORS for the local Nuxt dev origin.
-- Authentication can be added later using a browser-friendly provider such as Clerk, but all authorization must be enforced by backend token validation.
+Phase 8 uses worker-based terminal-driven local mode:
+
+```text
+Nuxt dashboard
+  -> local FastAPI backend
+      -> local queue mode records jobs
+      -> terminal-run repo sync worker
+      -> terminal-run Loki poll worker, when automated polling is desired locally
+      -> terminal-run incident analysis worker
+      -> terminal-run incident delivery worker
+```
+
+Manual buttons remain available, but the intended product behavior is automatic after setup. Once workers are configured and running, new Loki detections should progress through analysis and delivery without extra user action.
+
+Automatic repository sync on new commits is intentionally deferred. Phase 8 only needs a clear user-triggered re-sync action.
 
 ### Expected Outcome
 
-The full local workflow can be configured and observed from a desktop Nuxt dashboard running in a browser.
+The full local workflow can be configured, triggered, monitored, and reviewed from a desktop Nuxt dashboard running in a browser. The UI should be production-shaped, while the runtime remains local and worker-driven.
 
-## Phase 9: AWS Foundation And Backend Deployment
+## Phase 9: Authentication, Tenancy, And UI-Driven Authorization
 
-Deploy the backend control plane while keeping the architecture close to what was proven locally.
+Add the security and connection lifecycle layer required before the backend is deployed as a remotely reachable production service. This phase turns local `.env`-driven setup into backend-owned UI-driven authorization flows wherever possible.
+
+### Goals
+
+- Add user authentication with Clerk or another browser-friendly provider.
+- Validate authenticated user identity in the FastAPI backend.
+- Add tenant/project scoping for:
+  - repository connections
+  - Loki connections
+  - incidents
+  - jobs
+  - agent runs
+  - delivery records
+  - repository snapshots and incident artifacts
+- Add authorization checks to every project-scoped backend API.
+- Add user, workspace/project, membership, and audit-log persistence.
+- Add UI-driven connection lifecycle APIs:
+  - start authorization
+  - handle OAuth callback or credential submission
+  - validate connection
+  - list masked connection status
+  - disconnect/revoke
+  - reconnect/refresh
+- Use clean OAuth or app-install flows wherever available:
+  - GitHub App or GitHub OAuth for repository access and GitHub Issues
+  - Slack OAuth for workspace/app installation
+  - provider-native OAuth for Jira or Linear when added
+- Support Loki/Grafana setup through the safest available provider flow. If API tokens are required, submit them through backend APIs, store them securely, and return only masked status to the UI.
+- Move production secrets to AWS Secrets Manager or encrypted managed storage references.
+- Keep local development support for `.env`-based credentials and fake delivery modes.
+- Add connection reset behavior for local/project cleanup when replacing foundational repo or Loki configuration.
+
+### Expected Outcome
+
+Users can sign in, manage project-scoped connections from the UI, and safely authorize GitHub, Loki/Grafana, Slack, and ticketing integrations without exposing raw credentials to the frontend. The backend enforces tenant/project boundaries before deployment.
+
+## Phase 10: AWS Foundation And Backend Deployment
+
+Deploy the authenticated backend control plane while keeping the architecture close to what was proven locally.
 
 ### Goals
 
 - Add Mangum wrapper around the FastAPI app.
 - Deploy FastAPI to AWS Lambda behind API Gateway.
 - Configure SQS in AWS.
-- Move secrets to AWS Secrets Manager.
+- Move production secrets to AWS Secrets Manager.
 - Choose the first managed database option.
 - Deploy schema migrations.
 - Configure IAM least-privilege access.
+- Configure backend authentication middleware and CORS for deployed dashboard origins.
 - Add deployment configuration and environment separation.
-- Verify health and API smoke tests after deployment.
+- Verify health, auth, and API smoke tests after deployment.
 
 ### Production Control Plane Shape
 
@@ -630,6 +706,7 @@ Deploy the backend control plane while keeping the architecture close to what wa
 Nuxt static dashboard or API client
   -> API Gateway
       -> FastAPI Lambda with Mangum
+          -> Clerk token validation and project authorization
           -> managed database
           -> SQS
           -> Secrets Manager
@@ -637,9 +714,9 @@ Nuxt static dashboard or API client
 
 ### Expected Outcome
 
-The deployed backend can accept configuration, create jobs, read/write persistent state, and enqueue work through AWS SQS.
+The deployed backend can authenticate users, enforce project-scoped authorization, accept configuration, create jobs, read/write persistent state, and enqueue work through AWS SQS.
 
-## Phase 10: Cloud Repository Storage And AWS AgentCore Runtime
+## Phase 11: Cloud Repository Storage And AWS AgentCore Runtime
 
 Move repository access and agent execution from local runtime to AWS-managed infrastructure.
 
@@ -657,35 +734,36 @@ Move repository access and agent execution from local runtime to AWS-managed inf
 ### Cloud Workspace Shape
 
 ```text
-/mnt/repos/{repo_id}/snapshots/{commit_sha}
-/mnt/incidents/{incident_id}/logs.json
-/mnt/incidents/{incident_id}/analysis.json
+/mnt/repos/{project_id}/{repo_id}/snapshots/{commit_sha}
+/mnt/incidents/{project_id}/{incident_id}/logs.json
+/mnt/incidents/{project_id}/{incident_id}/analysis.json
 ```
 
 ### Expected Outcome
 
 The same analysis contract that worked locally now runs through AWS AgentCore against cloud-mounted repository context.
 
-## Phase 11: Production Loki Triggering And Incident Automation
+## Phase 12: Production Loki Triggering And Incident Automation
 
 Move log detection from local polling/manual trigger toward production-style triggering.
 
 ### Goals
 
-- Keep manual trigger endpoint for debugging.
+- Keep manual trigger and manual detection endpoints for debugging and support use.
 - Add Grafana alert webhook ingestion or another production trigger path.
 - Support Loki query lookup around alert timestamps.
 - Bound the log time window to avoid excessive queries.
 - Add incident deduplication and suppression windows.
 - Add severity mapping rules.
 - Add retry and dead-letter handling for failed jobs.
+- Ensure trigger paths preserve project scoping and authorization boundaries.
 
 ### Preferred Production Trigger Shape
 
 ```text
 Grafana/Loki alert
-  -> backend webhook
-  -> create or update incident
+  -> authenticated or signed backend webhook
+  -> create or update project-scoped incident
   -> enqueue SQS analysis job
   -> AgentCore analysis
   -> Slack and ticket delivery
@@ -696,9 +774,9 @@ Grafana/Loki alert
 
 Production-style alerts can trigger the same analysis and notification workflow that was proven locally.
 
-## Phase 12: Nuxt Static Dashboard Against Deployed Backend
+## Phase 13: Nuxt Static Dashboard Against Deployed Backend
 
-Deploy the Nuxt dashboard as a static site on Cloudflare Pages and validate it against the deployed backend through API Gateway.
+Deploy the Nuxt dashboard as a static site on Cloudflare Pages and validate it against the deployed authenticated backend through API Gateway.
 
 ### Goals
 
@@ -708,8 +786,9 @@ Deploy the Nuxt dashboard as a static site on Cloudflare Pages and validate it a
 - Configure Cloudflare Pages environment variables for each environment.
 - Configure custom domain and HTTPS for the dashboard if needed.
 - Configure FastAPI CORS to allow the Cloudflare Pages domain and local development origins.
-- Confirm API Gateway routes are reachable from the Cloudflare-hosted dashboard.
-- Test setup flows against the deployed backend.
+- Confirm Clerk authentication works from the Cloudflare-hosted dashboard.
+- Confirm API Gateway routes are reachable from the Cloudflare-hosted dashboard with authenticated requests.
+- Test setup and authorization flows against the deployed backend.
 - Test repository connection and sync status.
 - Test log source connection.
 - Test incident dashboard loading.
@@ -720,30 +799,28 @@ Deploy the Nuxt dashboard as a static site on Cloudflare Pages and validate it a
 
 ### Expected Outcome
 
-The Cloudflare Pages-hosted Nuxt dashboard can operate against the deployed AWS backend through API Gateway.
+The Cloudflare Pages-hosted Nuxt dashboard can operate against the deployed AWS backend through API Gateway with authentication and project-scoped authorization.
 
-## Phase 13: Production Hardening
+## Phase 14: Production Hardening
 
 Prepare the system for safer real-world use beyond the controlled demo.
 
 ### Goals
 
-- Add authentication and authorization.
-- Add tenant/project isolation if supporting multiple users or repositories.
-- Move from local/dev credentials to proper OAuth or app installation flows.
-- Add audit logs for connection changes and incident actions.
+- Add or strengthen audit logs for connection changes and incident actions.
 - Add rate limits and payload limits.
 - Add data retention policies for logs, repo snapshots, and agent outputs.
 - Add PII/secrets redaction for logs and repository context.
 - Add monitoring and alerts for the incident automation system itself.
 - Add cost controls for model and AgentCore usage.
 - Add stronger RAG/agent evaluation gates before enabling high-impact automation.
+- Add broader incident lifecycle controls such as acknowledge, assign, suppress, reopen, and resolve if needed.
 
 ### Expected Outcome
 
 The system becomes safer to run against non-demo repositories and production-like log sources.
 
-## Phase 14: Optional Advanced Capabilities
+## Phase 15: Optional Advanced Capabilities
 
 These are intentionally deferred until the core incident-analysis loop is reliable.
 
@@ -769,7 +846,7 @@ The local system is considered ready for AWS deployment only when these pass:
 - Backend runs locally with SQLite.
 - Backend can create GitHub and Loki connection records.
 - Backend can sync the demo repo into `runtime/repos`.
-- SQS receives and delivers repository sync and incident jobs.
+- Local queue mode records repository sync and incident jobs, with the same message contracts used for SQS later.
 - Backend can trigger incident detection from Loki logs.
 - Backend can detect incidents from Grafana Cloud Loki through `/api/v1/incidents/detect/loki`.
 - Incident deduplication works for repeated identical errors.
@@ -778,12 +855,19 @@ The local system is considered ready for AWS deployment only when these pass:
 - Fake/test Slack and ticket adapters receive correct payloads.
 - Real development Slack and ticket integrations can be exercised locally without duplicate deliveries.
 - Dashboard APIs show complete incident state.
+- Backend exposes the active runtime profile/modes clearly enough for the dashboard.
+- FastAPI CORS allows the local Nuxt development origin.
 - Nuxt desktop dashboard can drive the local workflow from a browser.
+- Terminal-driven local workers can process the queued sync, analysis, and delivery work while the dashboard shows state transitions.
 
 ## Production Deployment Validation Checklist
 
 The production system is considered usable only when these pass:
 
+- Users can sign in through Clerk or the selected authentication provider.
+- Backend APIs validate authenticated requests and enforce project-scoped authorization.
+- UI-driven integration setup works for GitHub, Slack, and ticketing through OAuth or app-install flows where available.
+- Loki/Grafana credentials are submitted and stored through backend-owned secure credential handling.
 - FastAPI runs behind API Gateway and Lambda through Mangum.
 - AWS SQS is used for asynchronous jobs.
 - Secrets are stored in AWS Secrets Manager.
@@ -810,4 +894,4 @@ The first complete milestone is reached when:
 - Slack receives a short summary.
 - A ticket is created with detailed analysis.
 - The Nuxt desktop dashboard shows the incident, severity, analysis, evidence, Slack link, and ticket link.
-- The same behavior works first locally and then through the deployed AWS backend.
+- The same behavior works first locally and then through the deployed authenticated AWS backend.

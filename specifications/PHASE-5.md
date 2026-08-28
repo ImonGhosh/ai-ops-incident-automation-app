@@ -45,7 +45,7 @@ The local backend continues to run with:
 
 - FastAPI through `uvicorn`.
 - SQLite under `backend/runtime/backend.sqlite3`.
-- `LOCAL_MODE=on` available for development without real SQS.
+- `QUEUE_MODE=local` available for development without real SQS.
 - Repository snapshots under `backend/runtime/repos`.
 - Incident artifacts under `backend/runtime/incidents`.
 - PydanticAI for local agent orchestration and structured result validation.
@@ -265,7 +265,7 @@ Missing logs, invalid logs, missing snapshots, runtime errors, and validation fa
 
 ## API And Local Worker Expectations
 
-The minimum required path is a local worker that can process queued analysis jobs from SQLite in `LOCAL_MODE=on`.
+The minimum required path is a local worker that can process queued analysis jobs from SQLite in `QUEUE_MODE=local`.
 
 Recommended worker commands:
 

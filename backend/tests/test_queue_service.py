@@ -1,8 +1,8 @@
 from app.services import queue_service
 
 
-def test_get_queue_service_uses_local_queue_when_local_mode_is_on(monkeypatch):
-    monkeypatch.setattr(queue_service.settings, "local_mode", True)
+def test_get_queue_service_uses_local_queue_when_queue_mode_is_local(monkeypatch):
+    monkeypatch.setattr(queue_service.settings, "queue_mode", "local")
 
     service = queue_service.get_queue_service()
     message_id = service.send_message(
@@ -31,8 +31,8 @@ def test_local_queue_service_builds_incident_delivery_message_id():
     assert message_id == "local-incident.delivery.requested-job-123"
 
 
-def test_get_queue_service_uses_sqs_queue_when_local_mode_is_off(monkeypatch):
-    monkeypatch.setattr(queue_service.settings, "local_mode", False)
+def test_get_queue_service_uses_sqs_queue_when_queue_mode_is_sqs(monkeypatch):
+    monkeypatch.setattr(queue_service.settings, "queue_mode", "sqs")
 
     service = queue_service.get_queue_service()
 

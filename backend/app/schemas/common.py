@@ -1,13 +1,24 @@
+from typing import Any
+
 from pydantic import BaseModel, ConfigDict
 
 
+class ApiFieldError(BaseModel):
+    loc: list[str | int]
+    message: str
+    type: str
+
+
 class ApiErrorDetail(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
     code: str
     message: str
+    fields: list[ApiFieldError] | None = None
 
 
 class ApiErrorResponse(BaseModel):
-    detail: ApiErrorDetail
+    detail: ApiErrorDetail | dict[str, Any]
 
 
 class OrmModel(BaseModel):
@@ -37,4 +48,3 @@ class VersionResponse(BaseModel):
     app_version: str
     environment: str
     api_version: str
-

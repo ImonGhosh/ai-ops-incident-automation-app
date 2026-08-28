@@ -5,6 +5,8 @@ Local FastAPI control plane for the AI-Ops incident automation system.
 This backend currently supports:
 
 - health, readiness, and version endpoints
+- runtime profile/status endpoint for dashboard mode display
+- setup/workflow readiness endpoint for dashboard setup state
 - SQLite-backed persistence
 - GitHub repository connection records
 - Loki log source connection records
@@ -77,7 +79,10 @@ Default local values:
 ```text
 APP_NAME=ai-ops-incident-backend
 APP_ENV=local
-LOCAL_MODE=on
+RUNTIME_PROFILE=local-dev
+QUEUE_MODE=local
+AGENT_RUNTIME=local
+STORAGE_MODE=local
 API_VERSION=v1
 APP_VERSION=0.1.0
 DATABASE_URL=sqlite:///./runtime/backend.sqlite3
@@ -86,6 +91,7 @@ AWS_REGION=us-east-1
 SQS_QUEUE_URL=
 SQS_ENDPOINT_URL=
 LOG_LEVEL=INFO
+CORS_ALLOWED_ORIGINS=http://localhost:3000,http://127.0.0.1:3000
 LOKI_USERNAME=
 LOKI_TOKEN=
 LOKI_QUERY_TIMEOUT_SECONDS=10
@@ -120,6 +126,8 @@ The `.env` file is ignored and should not be committed.
 
 `LOKI_USERNAME` and `LOKI_TOKEN` are used for Grafana Cloud Loki query access. They should be copied from the same Grafana Cloud Loki credentials used by the demo service Alloy setup, but stored in the backend `.env` separately. Do not read credentials directly from `demo_order_service/observability/alloy/.env` in backend code.
 
+`RUNTIME_PROFILE`, `QUEUE_MODE`, `AGENT_RUNTIME`, and `STORAGE_MODE` describe the active backend runtime. For Phase 8 local dashboard work, use `RUNTIME_PROFILE=local-dev`, `QUEUE_MODE=local`, `AGENT_RUNTIME=local`, and `STORAGE_MODE=local`. Set `QUEUE_MODE=sqs` only when testing real AWS SQS or LocalStack delivery. `GET /api/v1/runtime/status` exposes this runtime state for the dashboard, and `GET /api/v1/setup/status` combines it with connection, sync, and delivery readiness without returning raw secrets.
+
 `AGENT_MODEL_PROVIDER`, `AGENT_MODEL_NAME`, and `AGENT_MODEL_API_KEY` configure the Phase 5 local PydanticAI runtime. The default provider and model are placeholders for local development and can be changed without code changes. `AGENT_MAX_LOG_RECORDS`, `AGENT_MAX_TOOL_CALLS`, `AGENT_MAX_SEARCH_RESULTS`, and `AGENT_MAX_FILE_READ_BYTES` bound the amount of incident evidence and repository context available to each analysis run. `AGENT_MODEL_MAX_RETRIES`, `AGENT_MODEL_RETRY_BASE_SECONDS`, and `AGENT_MODEL_RETRY_MAX_SECONDS` control Tenacity retry and exponential backoff for transient model-provider failures.
 
 `DELIVERY_MODE`, `SLACK_DELIVERY_MODE`, and `TICKET_DELIVERY_MODE` configure delivery mode. Defaults are `fake` so tests and local dry runs do not send external messages. Set a mode to `real` only when exercising real development integrations. Channel-specific modes override `DELIVERY_MODE`, so you can test real Slack while keeping tickets fake, or the reverse.
@@ -148,6 +156,8 @@ TICKET_PROJECT_KEY=
 `TICKET_API_TOKEN` needs permission to create issues in `TICKET_REPOSITORY`. For GitHub, `TICKET_BASE_URL` is optional and defaults to `https://api.github.com`; `TICKET_PROJECT_KEY` is not used.
 
 Do not commit real tokens. Restart the backend after changing `backend/.env`.
+
+`CORS_ALLOWED_ORIGINS` is a comma-separated list of browser origins allowed to call the backend. The defaults allow the local Nuxt development server on `http://localhost:3000` and `http://127.0.0.1:3000`. Add any alternate local Nuxt port if the dev server chooses a different port.
 
 ## SQLite
 
@@ -199,11 +209,11 @@ runtime/
 - `snapshots/{commit_sha}`: commit-addressed repository contents, excluding `.git`.
 - `current`: JSON reference to the latest successful snapshot.
 
-## SQS Configuration
+## Queue Configuration
 
-When `LOCAL_MODE=on`, repository sync and incident analysis requests create queued jobs but skip real SQS delivery. The backend stores a local message ID such as `local-repo.sync.requested-{job_id}`. This is the recommended setting for notebook-driven local development.
+When `QUEUE_MODE=local`, repository sync and incident analysis requests create queued jobs but skip real SQS delivery. The backend stores a local message ID such as `local-repo.sync.requested-{job_id}`. This is the recommended setting for notebook-driven local development.
 
-Set `LOCAL_MODE=off` before testing real SQS or LocalStack delivery.
+Set `QUEUE_MODE=sqs` before testing real SQS or LocalStack delivery.
 
 For real AWS SQS, set:
 
@@ -352,6 +362,8 @@ If `demo_order_service` is already using port `8000`, run the AI-Ops backend on 
 Invoke-RestMethod http://127.0.0.1:8000/health
 Invoke-RestMethod http://127.0.0.1:8000/ready
 Invoke-RestMethod http://127.0.0.1:8000/version
+Invoke-RestMethod http://127.0.0.1:8000/api/v1/runtime/status
+Invoke-RestMethod http://127.0.0.1:8000/api/v1/setup/status
 ```
 
 ## Example API Calls
@@ -702,7 +714,7 @@ Repeated detections are deduplicated by deterministic incident fingerprint. If t
 
 - Repository sync currently supports public GitHub HTTPS clone URLs derived from `owner/repo`.
 - Private repository credentials, GitHub App installation, and OAuth are not implemented yet.
-- `LOCAL_MODE=on` skips real SQS delivery and stores local message IDs. Use `LOCAL_MODE=off` when testing real AWS SQS or LocalStack.
+- `QUEUE_MODE=local` skips real SQS delivery and stores local message IDs. Use `QUEUE_MODE=sqs` when testing real AWS SQS or LocalStack.
 - Inspection endpoints are read-only and enforce path, exclusion, file-size, binary-file, and result-limit guardrails.
 - Search returns up to `max_results` matches; broad queries should pass a practical `max_results` value.
 - Loki detection is query-driven and intentionally generic, but it is not a production alerting/suppression system yet.

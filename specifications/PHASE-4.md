@@ -44,7 +44,7 @@ The local backend continues to run with:
 
 - FastAPI through `uvicorn`.
 - SQLite under `backend/runtime/backend.sqlite3`.
-- `LOCAL_MODE=on` available for development without real SQS.
+- `QUEUE_MODE=local` available for development without real SQS.
 - Repository snapshots under `backend/runtime/repos`.
 - Incident artifacts under `backend/runtime/incidents`.
 
@@ -421,7 +421,7 @@ Polling behavior:
 
 For every newly created incident, enqueue an `incident.analysis.requested` message using the existing queue contract.
 
-In `LOCAL_MODE=on`, the backend should continue creating queued jobs and local message IDs without requiring real AWS SQS.
+In `QUEUE_MODE=local`, the backend should continue creating queued jobs and local message IDs without requiring real AWS SQS.
 
 For repeated incidents, the first implementation may choose either:
 
@@ -742,7 +742,7 @@ Phase 4 is complete when:
 - Existing incidents update `last_seen_at` and `occurrence_count`.
 - Raw log evidence is stored under `runtime/incidents/{incident_id}/logs.json`.
 - New incidents enqueue `incident.analysis.requested` jobs.
-- `LOCAL_MODE=on` works without real AWS SQS.
+- `QUEUE_MODE=local` works without real AWS SQS.
 - Automated tests pass without live Loki, live AWS, or Grafana Cloud credentials.
 - Backend documentation explains Grafana Cloud setup, detection, polling, evidence files, and limitations.
 

@@ -8,6 +8,14 @@ from app.core.config import Settings
 def test_loki_settings_defaults_are_safe():
     settings = Settings(env_values={})
 
+    assert settings.runtime_profile == "local-dev"
+    assert settings.queue_mode == "local"
+    assert settings.agent_runtime == "local"
+    assert settings.storage_mode == "local"
+    assert settings.cors_allowed_origins == [
+        "http://localhost:3000",
+        "http://127.0.0.1:3000",
+    ]
     assert settings.loki_username is None
     assert settings.loki_token is None
     assert settings.loki_query_timeout_seconds == 10
@@ -44,6 +52,10 @@ def test_loki_settings_defaults_are_safe():
 def test_loki_settings_parse_environment_values():
     settings = Settings(
         env_values={
+            "RUNTIME_PROFILE": "desktop-local",
+            "QUEUE_MODE": "sqs",
+            "AGENT_RUNTIME": "agentcore",
+            "STORAGE_MODE": "cloud",
             "LOKI_USERNAME": "123456",
             "LOKI_TOKEN": "secret",
             "LOKI_QUERY_TIMEOUT_SECONDS": "30",
@@ -62,6 +74,9 @@ def test_loki_settings_parse_environment_values():
             "AGENT_MODEL_MAX_RETRIES": "5",
             "AGENT_MODEL_RETRY_BASE_SECONDS": "2",
             "AGENT_MODEL_RETRY_MAX_SECONDS": "20",
+            "CORS_ALLOWED_ORIGINS": (
+                "http://localhost:3000, http://127.0.0.1:3000"
+            ),
             "DELIVERY_MODE": "real",
             "SLACK_DELIVERY_MODE": "fake",
             "TICKET_DELIVERY_MODE": "real",
@@ -75,6 +90,14 @@ def test_loki_settings_parse_environment_values():
         }
     )
 
+    assert settings.runtime_profile == "desktop-local"
+    assert settings.queue_mode == "sqs"
+    assert settings.agent_runtime == "agentcore"
+    assert settings.storage_mode == "cloud"
+    assert settings.cors_allowed_origins == [
+        "http://localhost:3000",
+        "http://127.0.0.1:3000",
+    ]
     assert settings.loki_username == "123456"
     assert settings.loki_token == "secret"
     assert settings.loki_query_timeout_seconds == 30
@@ -103,6 +126,40 @@ def test_loki_settings_parse_environment_values():
     assert settings.ticket_project_key == "OPS"
     assert settings.ticket_repository == "owner/repo"
     assert settings.ticket_api_token == "ticket-secret"
+
+
+def test_cors_allowed_origins_can_be_disabled():
+    settings = Settings(env_values={"CORS_ALLOWED_ORIGINS": ""})
+
+    assert settings.cors_allowed_origins == []
+
+
+def test_runtime_mode_settings_normalize_choice_values():
+    settings = Settings(
+        env_values={
+            "QUEUE_MODE": " SQS ",
+            "AGENT_RUNTIME": " AGENTCORE ",
+            "STORAGE_MODE": " CLOUD ",
+        }
+    )
+
+    assert settings.queue_mode == "sqs"
+    assert settings.agent_runtime == "agentcore"
+    assert settings.storage_mode == "cloud"
+
+
+@pytest.mark.parametrize(
+    ("key", "value", "match"),
+    [
+        ("QUEUE_MODE", "memory", "QUEUE_MODE"),
+        ("AGENT_RUNTIME", "pydantic-ai", "AGENT_RUNTIME"),
+        ("STORAGE_MODE", "filesystem", "STORAGE_MODE"),
+        ("RUNTIME_PROFILE", " ", "RUNTIME_PROFILE"),
+    ],
+)
+def test_runtime_mode_settings_reject_invalid_values(key, value, match):
+    with pytest.raises(ValueError, match=match):
+        Settings(env_values={key: value})
 
 
 def test_delivery_channel_modes_default_to_global_delivery_mode():

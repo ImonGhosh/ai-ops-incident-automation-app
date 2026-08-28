@@ -5,6 +5,11 @@ __pycache__/
 *.egg-info/
 .pytest_cache/
 .ruff_cache/
+frontend/.nuxt/
+frontend/.output/
+frontend/node_modules/
+frontend/dist/
+frontend/.env
 backend/runtime/
 backend/.pytest-tmp*/
 backend/t/

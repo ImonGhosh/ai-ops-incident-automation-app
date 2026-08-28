@@ -19,6 +19,6 @@ class LocalQueueService:
 
 
 def get_queue_service() -> QueueService:
-    if settings.local_mode:
+    if settings.queue_mode == "local":
         return LocalQueueService()
     return QueueService()

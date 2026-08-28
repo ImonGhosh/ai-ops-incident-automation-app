@@ -18,10 +18,6 @@ def _load_env_file(path: Path) -> dict[str, str]:
     return values
 
 
-def _env_flag_is_enabled(value: str | None) -> bool:
-    return (value or "").strip().lower() in {"1", "true", "yes", "on"}
-
-
 def _env_positive_int(
     env_values: dict[str, str],
     key: str,
@@ -54,6 +50,29 @@ def _env_choice(
     return normalized
 
 
+def _env_csv_list(
+    env_values: dict[str, str],
+    key: str,
+    default: list[str],
+) -> list[str]:
+    raw_value = env_values.get(key)
+    if raw_value is None:
+        return default
+    return [item.strip() for item in raw_value.split(",") if item.strip()]
+
+
+def _env_string(
+    env_values: dict[str, str],
+    key: str,
+    default: str,
+) -> str:
+    raw_value = env_values.get(key)
+    value = default if raw_value is None or raw_value == "" else raw_value.strip()
+    if not value:
+        raise ValueError(f"{key} must not be empty.")
+    return value
+
+
 class Settings:
     def __init__(self, env_values: dict[str, str] | None = None) -> None:
         if env_values is None:
@@ -65,7 +84,29 @@ class Settings:
 
         self.app_name = env_values.get("APP_NAME", "ai-ops-incident-backend")
         self.app_env = env_values.get("APP_ENV", "local")
-        self.local_mode = _env_flag_is_enabled(env_values.get("LOCAL_MODE"))
+        self.runtime_profile = _env_string(
+            env_values,
+            "RUNTIME_PROFILE",
+            "local-dev",
+        )
+        self.queue_mode = _env_choice(
+            env_values,
+            "QUEUE_MODE",
+            "local",
+            {"local", "sqs"},
+        )
+        self.agent_runtime = _env_choice(
+            env_values,
+            "AGENT_RUNTIME",
+            "local",
+            {"local", "agentcore"},
+        )
+        self.storage_mode = _env_choice(
+            env_values,
+            "STORAGE_MODE",
+            "local",
+            {"local", "cloud"},
+        )
         self.api_version = env_values.get("API_VERSION", "v1")
         self.app_version = env_values.get("APP_VERSION", "0.1.0")
         self.database_url = env_values.get(
@@ -76,6 +117,14 @@ class Settings:
         self.sqs_queue_url = env_values.get("SQS_QUEUE_URL") or None
         self.sqs_endpoint_url = env_values.get("SQS_ENDPOINT_URL") or None
         self.log_level = env_values.get("LOG_LEVEL", "INFO")
+        self.cors_allowed_origins = _env_csv_list(
+            env_values,
+            "CORS_ALLOWED_ORIGINS",
+            [
+                "http://localhost:3000",
+                "http://127.0.0.1:3000",
+            ],
+        )
         self.loki_username = env_values.get("LOKI_USERNAME") or None
         self.loki_token = env_values.get("LOKI_TOKEN") or None
         self.loki_query_timeout_seconds = _env_positive_int(
