@@ -10,7 +10,6 @@ export type RuntimeStatusResponse = {
   app_version: string
   environment: string
   api_version: string
-  runtime_profile: string
   queue_mode: QueueMode | string
   queue_configured: boolean
   agent_runtime: AgentRuntime | string

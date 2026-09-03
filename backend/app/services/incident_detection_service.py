@@ -17,6 +17,11 @@ from app.logs.loki_client import LokiLogRecord, LokiQueryClient
 from app.logs.normalization import NormalizedLogRecord, normalize_loki_records
 from app.queue.messages import build_incident_analysis_requested_message
 from app.queue.sqs_client import QueueConfigurationError, QueueSendError
+from app.schemas.severity import (
+    INCIDENT_SEVERITY_CRITICAL,
+    INCIDENT_SEVERITY_HIGH,
+    INCIDENT_SEVERITY_MEDIUM,
+)
 from app.services.incident_evidence_service import (
     LOGS_FILE_NAME,
     get_incident_artifact_dir,
@@ -274,6 +279,7 @@ def update_detected_incident(
     incident.source_log_connection_id = log_connection_id
     if repository_connection_id is not None:
         incident.repository_connection_id = repository_connection_id
+    incident.resolved_at = None
     incident.summary = infer_incident_summary(records[0], incident.occurrence_count)
     db.add(incident)
     db.commit()
@@ -411,14 +417,14 @@ def infer_severity(record: NormalizedLogRecord) -> str:
     if severity in {"CRITICAL", "FATAL"} or any(
         term in message for term in ("critical", "fatal", "panic")
     ):
-        return "critical"
+        return INCIDENT_SEVERITY_CRITICAL
     if severity in {"ERROR", "ERR"} or any(
         term in message for term in ("exception", "timeout", "failed", "failure", "error")
     ):
-        return "high"
+        return INCIDENT_SEVERITY_HIGH
     if severity in {"WARN", "WARNING"}:
-        return "medium"
-    return "medium"
+        return INCIDENT_SEVERITY_MEDIUM
+    return INCIDENT_SEVERITY_MEDIUM
 
 
 def infer_incident_title(record: NormalizedLogRecord) -> str:

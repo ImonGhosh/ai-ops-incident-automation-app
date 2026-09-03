@@ -7,7 +7,6 @@ class RuntimeStatusResponse(OrmModel):
     app_version: str
     environment: str
     api_version: str
-    runtime_profile: str
     queue_mode: str
     queue_configured: bool
     agent_runtime: str

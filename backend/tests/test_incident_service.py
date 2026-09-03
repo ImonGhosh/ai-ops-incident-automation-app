@@ -1,9 +1,13 @@
+import pytest
+from pydantic import ValidationError
+
 from app.db.models import DeliveryRecord
 from app.schemas.incidents import ManualIncidentTriggerRequest
 from app.services.incident_service import (
     create_manual_incident,
     get_incident_response,
     list_incident_responses,
+    resolve_incident,
 )
 from app.services.job_service import INCIDENT_STATUS_ANALYSIS_COMPLETED
 
@@ -23,6 +27,39 @@ def create_analyzed_incident(db_session):
     db_session.commit()
     db_session.refresh(incident)
     return incident
+
+
+def test_create_manual_incident_normalizes_severity(db_session):
+    incident = create_manual_incident(
+        db_session,
+        ManualIncidentTriggerRequest(
+            title="demo-order-service: RuntimeError",
+            service_name="demo-order-service",
+            severity=" HIGH ",
+            summary="Runtime error detected.",
+        ),
+    )
+
+    assert incident.severity == "high"
+
+
+def test_manual_incident_rejects_unknown_severity():
+    with pytest.raises(ValidationError, match="severity must be one of"):
+        ManualIncidentTriggerRequest(
+            title="demo-order-service: RuntimeError",
+            service_name="demo-order-service",
+            severity="warning",
+        )
+
+
+def test_resolve_incident_sets_resolved_at(db_session):
+    incident = create_analyzed_incident(db_session)
+
+    resolved = resolve_incident(db_session, incident)
+
+    assert resolved.resolved_at is not None
+    response = get_incident_response(db_session, incident.id)
+    assert response.resolved_at == resolved.resolved_at
 
 
 def test_get_incident_response_includes_delivery_state_and_links(db_session):

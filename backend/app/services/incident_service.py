@@ -1,3 +1,5 @@
+from datetime import datetime, timezone
+
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -37,6 +39,15 @@ def get_incident(db: Session, incident_id: str) -> Incident | None:
 def list_incidents(db: Session, limit: int = 100) -> list[Incident]:
     statement = select(Incident).order_by(Incident.created_at.desc()).limit(limit)
     return list(db.scalars(statement).all())
+
+
+def resolve_incident(db: Session, incident: Incident) -> Incident:
+    if incident.resolved_at is None:
+        incident.resolved_at = datetime.now(timezone.utc)
+        db.add(incident)
+        db.commit()
+        db.refresh(incident)
+    return incident
 
 
 def get_incident_response(db: Session, incident_id: str) -> IncidentResponse | None:

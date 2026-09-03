@@ -35,6 +35,21 @@ def test_setup_status_reports_empty_local_readiness(db_session):
     assert status.readiness.full_workflow_ready is False
     assert status.worker_automation.execution_mode == "terminal_driven"
     assert status.worker_automation.ui_controls_workers is False
+    assert status.worker_automation.required_workers == [
+        "repo_sync_worker",
+        "loki_detection_worker",
+        "incident_analysis_worker",
+        "incident_delivery_worker",
+    ]
+
+
+def test_setup_status_reports_configured_worker_mode(db_session):
+    status = build_setup_status(
+        db_session,
+        Settings(env_values={"WORKER_MODE": "cloud"}),
+    )
+
+    assert status.worker_automation.execution_mode == "cloud"
 
 
 def test_setup_status_reports_ready_local_workflow(db_session, tmp_path):
@@ -86,6 +101,8 @@ def test_setup_status_reports_ready_local_workflow(db_session, tmp_path):
     settings = Settings(
         env_values={
             "AGENT_MODEL_API_KEY": "agent-secret",
+            "LOKI_USERNAME": "loki-user",
+            "LOKI_TOKEN": "loki-secret",
             "SLACK_CHANNEL_ID": "C012345",
             "TICKET_REPOSITORY": "owner/repo",
         }

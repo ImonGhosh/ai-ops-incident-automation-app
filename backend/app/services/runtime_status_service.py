@@ -8,7 +8,6 @@ def build_runtime_status(settings: Settings) -> RuntimeStatusResponse:
         app_version=settings.app_version,
         environment=settings.app_env,
         api_version=settings.api_version,
-        runtime_profile=settings.runtime_profile,
         queue_mode=settings.queue_mode,
         queue_configured=is_queue_configured(settings),
         agent_runtime=settings.agent_runtime,

@@ -152,3 +152,49 @@ def test_sqlite_delivery_records_migration_adds_retry_metadata_columns(
     assert "ix_delivery_records_idempotency_key_unique" in index_names
 
     engine.dispose()
+
+
+def test_sqlite_incidents_migration_adds_resolved_at_column(
+    tmp_path,
+    monkeypatch,
+):
+    database_path = tmp_path / "old-incidents.sqlite3"
+    engine = create_engine(f"sqlite:///{database_path}")
+    with engine.begin() as connection:
+        connection.execute(
+            text(
+                """
+                CREATE TABLE incidents (
+                    id VARCHAR(36) PRIMARY KEY,
+                    title VARCHAR(300) NOT NULL,
+                    service_name VARCHAR(200) NOT NULL,
+                    environment VARCHAR(100) NOT NULL DEFAULT 'local',
+                    severity VARCHAR(50) NOT NULL DEFAULT 'medium',
+                    status VARCHAR(50) NOT NULL DEFAULT 'new',
+                    fingerprint VARCHAR(256),
+                    source_log_connection_id VARCHAR(36),
+                    repository_connection_id VARCHAR(36),
+                    first_seen_at DATETIME,
+                    last_seen_at DATETIME,
+                    occurrence_count INTEGER NOT NULL DEFAULT 1,
+                    summary TEXT,
+                    created_at DATETIME NOT NULL,
+                    updated_at DATETIME NOT NULL
+                )
+                """
+            )
+        )
+
+    monkeypatch.setattr(init_db_module, "engine", engine)
+
+    init_db_module.ensure_sqlite_incidents_resolved_at_column()
+
+    inspector = inspect(engine)
+    column_names = {
+        column["name"]
+        for column in inspector.get_columns("incidents")
+    }
+
+    assert "resolved_at" in column_names
+
+    engine.dispose()

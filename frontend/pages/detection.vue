@@ -15,6 +15,12 @@ type DetectionResultGroup = {
   tone: StatusTone
 }
 
+type DetectionModeOption = {
+  value: LokiDetectionMode
+  label: string
+  description: string
+}
+
 const backend = useBackendApi()
 const setupState = useClientAsyncState<SetupStatusResponse>()
 const detectionState = useClientAsyncState<LokiIncidentDetectionResponse>()
@@ -23,6 +29,20 @@ const query = ref('')
 const lookbackMinutes = ref(15)
 const limit = ref(100)
 const detectionMode = ref<LokiDetectionMode>('query_plus_heuristics')
+const advancedQueryOpen = ref(false)
+
+const detectionModeOptions: DetectionModeOption[] = [
+  {
+    value: 'query_plus_heuristics',
+    label: 'Detect failures',
+    description: 'Uses the current Log Query, internally filters only failure logs and queues analysis.'
+  },
+  {
+    value: 'query_only',
+    label: 'Use exact query',
+    description: 'Uses the current Log Query, treats every matching log as incident evidence and queues analysis.'
+  }
+]
 
 const setup = computed(() => setupState.data.value)
 const lokiConnection = computed(() => setup.value?.loki ?? null)
@@ -74,55 +94,32 @@ const detectionWindowLabel = computed(
   () => `${formatDateTime(timeWindow.value.startIso)} -> ${formatDateTime(timeWindow.value.endIso)}`
 )
 
-const connectionItems = computed(() => [
-  {
-    label: 'Loki source',
-    value: lokiConnection.value?.name ?? 'Not configured',
-    tone: lokiConnection.value ? 'success' : 'warning'
-  },
-  {
-    label: 'Environment',
-    value: lokiConnection.value?.environment ?? 'Unknown',
-    tone: lokiConnection.value ? 'success' : 'warning'
-  },
-  {
-    label: 'Repository context',
-    value: repository.value ? `${repository.value.owner}/${repository.value.repo}` : 'Optional context missing',
-    tone: repository.value ? 'success' : 'warning'
-  },
-  {
-    label: 'Detection mode',
-    value: detectionMode.value,
-    tone: 'neutral'
-  }
-])
+const selectedDetectionMode = computed(
+  () =>
+    detectionModeOptions.find((option) => option.value === detectionMode.value) ??
+    detectionModeOptions[0]
+)
 
-const lastRunItems = computed(() => {
-  const result = detectionState.data.value
-  return [
-    ['Matched logs', String(result?.matched_log_count ?? 0)],
-    ['Fingerprints', String(result?.fingerprint_count ?? 0)],
-    ['Created incidents', String(result?.created_incident_ids.length ?? 0)],
-    ['Updated incidents', String(result?.updated_incident_ids.length ?? 0)],
-    ['Analysis queued', String(result?.analysis_job_ids.length ?? 0)]
-  ]
+const scanScopeLabel = computed(() => {
+  const trimmedQuery = query.value.trim()
+  return trimmedQuery.length > 0 ? trimmedQuery : 'No Log Query'
 })
 
 const resultStateLabel = computed(() => {
   const result = detectionState.data.value
   if (!result) {
-    return 'Run detection to capture Loki results.'
+    return 'No scan yet'
   }
   if (result.matched_log_count === 0) {
-    return 'No matching logs were returned for this bounded window.'
+    return 'No matching logs'
   }
   if (result.created_incident_ids.length > 0) {
-    return 'New incidents were created and background analysis was queued.'
+    return 'Incidents detected'
   }
   if (result.updated_incident_ids.length > 0) {
-    return 'Existing incidents were updated by deduplication.'
+    return 'Existing incidents updated'
   }
-  return 'Logs matched, but no incident records changed.'
+  return 'Logs matched'
 })
 
 const resultStateTone = computed<StatusTone>(() => {
@@ -153,31 +150,6 @@ const detectionResultGroups = computed<DetectionResultGroup[]>(() => {
       empty: 'No existing incidents updated.',
       values: result?.updated_incident_ids ?? [],
       tone: 'warning'
-    }
-  ]
-})
-const detectionStateItems = computed(() => {
-  const result = detectionState.data.value
-  return [
-    {
-      label: 'Queued',
-      value: result?.analysis_job_ids.length ? `${result.analysis_job_ids.length} analyses` : 'Clear',
-      tone: result?.analysis_job_ids.length ? 'warning' : 'neutral'
-    },
-    {
-      label: 'Running',
-      value: detectionState.isPending.value ? 'Active' : 'Idle',
-      tone: detectionState.isPending.value ? 'warning' : 'neutral'
-    },
-    {
-      label: 'Failed',
-      value: detectionState.isError.value ? 'Needs review' : 'Clear',
-      tone: detectionState.isError.value ? 'danger' : 'neutral'
-    },
-    {
-      label: 'Completed',
-      value: result ? 'Result captured' : 'No run',
-      tone: result ? resultStateTone.value : 'neutral'
     }
   ]
 })
@@ -226,11 +198,17 @@ onMounted(() => {
   <section class="page-surface">
     <header class="page-header">
       <div>
-        <p class="eyebrow">Detection</p>
-        <h1>Log incident detection</h1>
+        <h1>Detect Incidents</h1>
+        <p class="page-intro">
+          Scan the configured Loki source for failure signals and queue incident analysis.
+        </p>
       </div>
       <div class="page-actions">
-        <AppStatusPill :label="pageStatusLabel" :tone="pageTone" />
+        <AppStatusPill
+          v-if="pageStatusLabel !== 'Ready to scan'"
+          :label="pageStatusLabel"
+          :tone="pageTone"
+        />
         <button
           class="button-secondary"
           type="button"
@@ -250,55 +228,36 @@ onMounted(() => {
       <span>{{ detectionState.error.value?.message ?? setupState.error.value?.message }}</span>
     </div>
 
-    <div class="workflow-state-strip">
-      <div
-        v-for="item in detectionStateItems"
-        :key="item.label"
-        class="workflow-state-card"
-      >
-        <span class="state-dot" :class="`state-dot--${item.tone}`" />
-        <div>
-          <span>{{ item.label }}</span>
-          <strong>{{ item.value }}</strong>
-        </div>
-      </div>
-    </div>
-
     <div class="dashboard-grid dashboard-grid--three">
-      <article class="data-card">
+      <article class="data-card detection-status-card">
         <p class="metric-label">Log source</p>
-        <p class="metric-value">{{ lokiConnection?.name ?? 'Missing' }}</p>
-        <p class="metric-note">{{ lokiConnection?.base_url ?? 'Create a Loki source in Setup' }}</p>
+        <p class="metric-value detection-card-value">{{ lokiConnection?.name ?? 'Missing' }}</p>
+        <p class="metric-note">
+          {{
+            lokiConnection
+              ? `${lokiConnection.environment} - ${lokiConnection.base_url}`
+              : 'Create a Loki source in Setup.'
+          }}
+        </p>
       </article>
-      <article class="data-card">
+      <article class="data-card detection-status-card">
         <p class="metric-label">Window</p>
-        <p class="metric-value">{{ lookbackMinutes }}m</p>
+        <p class="metric-value detection-card-value">{{ lookbackMinutes }}m</p>
         <p class="metric-note">{{ detectionWindowLabel }}</p>
       </article>
-      <article class="data-card">
-        <p class="metric-label">Mode</p>
-        <p class="metric-value">{{ detectionMode }}</p>
-        <p class="metric-note">Background analysis follows matching logs</p>
+      <article class="data-card detection-status-card">
+        <p class="metric-label">Scan type</p>
+        <p class="metric-value detection-card-value">{{ selectedDetectionMode.label }}</p>
+        <p class="metric-note">{{ selectedDetectionMode.description }}</p>
       </article>
     </div>
 
-    <article class="glass-panel">
+    <article class="glass-panel detection-run-panel">
       <div class="section-heading">
         <h2>Manual bounded detection</h2>
-        <AppStatusPill label="Background analysis after match" tone="warning" />
       </div>
 
       <form class="detection-form" @submit.prevent="runDetection">
-        <label class="form-field form-field--query">
-          <span>LogQL query</span>
-          <textarea
-            v-model="query"
-            rows="3"
-            autocomplete="off"
-            placeholder="{service_name=&quot;demo-order-service&quot;} |= &quot;ERROR&quot;"
-          />
-        </label>
-
         <div class="detection-controls">
           <label class="form-field">
             <span>Lookback minutes</span>
@@ -309,11 +268,17 @@ onMounted(() => {
             <input v-model.number="limit" type="number" min="1" max="5000" />
           </label>
           <label class="form-field">
-            <span>Detection mode</span>
+            <span>Scan type</span>
             <select v-model="detectionMode">
-              <option value="query_plus_heuristics">query_plus_heuristics</option>
-              <option value="query_only">query_only</option>
+              <option
+                v-for="option in detectionModeOptions"
+                :key="option.value"
+                :value="option.value"
+              >
+                {{ option.label }}
+              </option>
             </select>
+            <small class="form-helper">{{ selectedDetectionMode.description }}</small>
           </label>
           <button
             class="button-primary detection-submit"
@@ -323,105 +288,120 @@ onMounted(() => {
             {{ detectionState.isPending.value ? 'Running' : 'Run detection' }}
           </button>
         </div>
+
+        <section class="detection-query-summary">
+          <div>
+            <span>Log Query</span>
+            <code>{{ scanScopeLabel }}</code>
+          </div>
+          <button
+            class="button-secondary"
+            type="button"
+            @click="advancedQueryOpen = !advancedQueryOpen"
+          >
+            {{ advancedQueryOpen ? 'Hide advanced query' : 'Advanced query' }}
+          </button>
+        </section>
+
+        <section v-if="advancedQueryOpen" class="detection-advanced-query">
+          <label class="form-field form-field--query">
+            <span>Edit Query</span>
+            <textarea
+              v-model="query"
+              rows="3"
+              autocomplete="off"
+              placeholder="{service_name=&quot;demo-order-service&quot;} |= &quot;ERROR&quot;"
+            />
+          </label>
+        </section>
       </form>
 
       <div v-if="!setupState.isPending.value && !lokiConnection" class="empty-state-row state-empty-row">
         Configure a Loki source before running detection.
       </div>
-    </article>
 
-    <div class="setup-grid">
-      <article class="glass-panel setup-panel">
+      <section class="detection-results-section">
         <div class="section-heading">
-          <h2>Detection context</h2>
-          <AppStatusPill
-            :label="lokiConnection ? 'Ready to query' : 'Missing source'"
-            :tone="lokiConnection ? 'success' : 'warning'"
-          />
+          <div class="section-title-block">
+            <h2>Detection results</h2>
+            <p>Review matched logs, detected incidents, existing incident updates, and queued analysis.</p>
+          </div>
+          <AppStatusPill :label="resultStateLabel" :tone="resultStateTone" />
         </div>
-        <div class="readiness-list">
-          <div v-for="item in connectionItems" :key="item.label" class="readiness-row">
-            <span class="state-dot" :class="`state-dot--${item.tone}`" />
-            <span>{{ item.label }}</span>
-            <strong>{{ item.value }}</strong>
+
+        <div class="detection-result-summary">
+          <div class="result-stat">
+            <span>Matched logs</span>
+            <strong>{{ detectionState.data.value?.matched_log_count ?? 0 }}</strong>
+          </div>
+          <div class="result-stat">
+            <span>Fingerprints</span>
+            <strong>{{ detectionState.data.value?.fingerprint_count ?? 0 }}</strong>
+          </div>
+          <div class="result-stat">
+            <span>Incidents detected</span>
+            <strong>
+              {{
+                (detectionState.data.value?.created_incident_ids.length ?? 0) +
+                (detectionState.data.value?.updated_incident_ids.length ?? 0)
+              }}
+            </strong>
+          </div>
+          <div class="result-stat">
+            <span>Analysis queued</span>
+            <strong>{{ detectionState.data.value?.analysis_job_ids.length ?? 0 }}</strong>
           </div>
         </div>
-      </article>
 
-      <article class="glass-panel setup-panel">
-        <div class="section-heading">
-          <h2>Last manual run</h2>
-          <AppStatusPill
-            :label="detectionState.data.value ? 'Result captured' : 'No run yet'"
-            :tone="detectionState.data.value ? 'success' : 'neutral'"
-          />
+        <div v-if="!detectionState.data.value" class="empty-state-row detection-empty-state">
+          Run detection to see matching logs, detected incidents, existing incident updates, and analysis jobs.
         </div>
-        <div class="mode-grid">
-          <div v-for="[label, value] in lastRunItems" :key="label" class="mode-tile">
-            <span>{{ label }}</span>
-            <strong>{{ value }}</strong>
-          </div>
-        </div>
-      </article>
-    </div>
 
-    <article class="glass-panel">
-      <div class="section-heading">
-        <h2>Detection results</h2>
-        <AppStatusPill :label="resultStateLabel" :tone="resultStateTone" />
-      </div>
-
-      <div class="detection-result-summary">
-        <div class="result-stat">
-          <span>Matched logs</span>
-          <strong>{{ detectionState.data.value?.matched_log_count ?? 0 }}</strong>
+        <div v-else class="detection-result-groups">
+          <section
+            v-for="group in detectionResultGroups"
+            :key="group.title"
+            class="result-group"
+          >
+            <div class="result-group-heading">
+              <span>{{ group.title }}</span>
+              <AppStatusPill
+                :label="String(group.values.length)"
+                :tone="group.values.length > 0 ? group.tone : 'neutral'"
+              />
+            </div>
+            <div v-if="group.values.length === 0" class="result-empty">
+              {{ group.empty }}
+            </div>
+            <div v-else class="result-id-list">
+              <code v-for="value in group.values" :key="value" class="result-id-chip">
+                {{ value }}
+              </code>
+            </div>
+          </section>
+          <section class="result-group">
+            <div class="result-group-heading">
+              <span>Analysis jobs</span>
+              <AppStatusPill
+                :label="String(detectionState.data.value.analysis_job_ids.length)"
+                :tone="detectionState.data.value.analysis_job_ids.length > 0 ? 'warning' : 'neutral'"
+              />
+            </div>
+            <div v-if="detectionState.data.value.analysis_job_ids.length === 0" class="result-empty">
+              No analysis jobs queued.
+            </div>
+            <div v-else class="result-id-list">
+              <code
+                v-for="value in detectionState.data.value.analysis_job_ids"
+                :key="value"
+                class="result-id-chip"
+              >
+                {{ value }}
+              </code>
+            </div>
+          </section>
         </div>
-        <div class="result-stat">
-          <span>Fingerprints</span>
-          <strong>{{ detectionState.data.value?.fingerprint_count ?? 0 }}</strong>
-        </div>
-        <div class="result-stat">
-          <span>Incident changes</span>
-          <strong>
-            {{
-              (detectionState.data.value?.created_incident_ids.length ?? 0) +
-              (detectionState.data.value?.updated_incident_ids.length ?? 0)
-            }}
-          </strong>
-        </div>
-        <div class="result-stat">
-          <span>Analysis queued</span>
-          <strong>{{ detectionState.data.value?.analysis_job_ids.length ?? 0 }}</strong>
-        </div>
-      </div>
-
-      <div v-if="!detectionState.data.value" class="empty-state-row detection-empty-state">
-        Run a bounded Loki detection to inspect created incidents, deduplicated updates, and queued analysis.
-      </div>
-
-      <div v-else class="detection-result-groups">
-        <section
-          v-for="group in detectionResultGroups"
-          :key="group.title"
-          class="result-group"
-        >
-          <div class="result-group-heading">
-            <span>{{ group.title }}</span>
-            <AppStatusPill
-              :label="String(group.values.length)"
-              :tone="group.values.length > 0 ? group.tone : 'neutral'"
-            />
-          </div>
-          <div v-if="group.values.length === 0" class="result-empty">
-            {{ group.empty }}
-          </div>
-          <div v-else class="result-id-list">
-            <code v-for="value in group.values" :key="value" class="result-id-chip">
-              {{ value }}
-            </code>
-          </div>
-        </section>
-      </div>
+      </section>
     </article>
   </section>
 </template>

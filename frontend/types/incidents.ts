@@ -36,6 +36,7 @@ export type IncidentResponse = {
   occurrence_count: number
   summary?: string | null
   delivery_state?: IncidentDeliveryStateResponse | null
+  resolved_at?: ISODateTime | null
   created_at: ISODateTime
   updated_at: ISODateTime
 }

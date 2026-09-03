@@ -158,6 +158,13 @@ export function useBackendApi() {
       client.request<IncidentResponse>(
         `/api/v1/incidents/${encodePathSegment(incidentId)}`
       ),
+    resolveIncident: (incidentId: string) =>
+      client.request<IncidentResponse>(
+        `/api/v1/incidents/${encodePathSegment(incidentId)}/resolve`,
+        {
+          method: 'POST'
+        }
+      ),
     analyzeIncident: (incidentId: string) =>
       client.request<IncidentAnalysisTriggerResponse>(
         `/api/v1/incidents/${encodePathSegment(incidentId)}/analyze`,

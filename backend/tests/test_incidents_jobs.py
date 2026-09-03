@@ -5,6 +5,7 @@ from app.api.routes.incidents import (
     get_incident_endpoint,
     list_incidents_endpoint,
     manual_trigger_incident,
+    resolve_incident_endpoint,
 )
 from app.api.routes.jobs import get_job_endpoint
 from app.schemas.connections import GitHubConnectionCreate, LokiConnectionCreate
@@ -80,10 +81,25 @@ def test_incident_list_and_missing_detail(db_session, fake_queue):
     assert missing_incident.value.detail["code"] == "resource_not_found"
 
 
+def test_resolve_incident_endpoint_marks_incident_resolved(db_session, fake_queue):
+    response = manual_trigger_incident(
+        ManualIncidentTriggerRequest(
+            title="Manual demo incident",
+            service_name="demo-order-service",
+        ),
+        db=db_session,
+        queue_service=fake_queue,
+    )
+
+    resolved = resolve_incident_endpoint(response.incident_id, db=db_session)
+
+    assert resolved.id == response.incident_id
+    assert resolved.resolved_at is not None
+
+
 def test_missing_job_returns_404(db_session):
     with pytest.raises(HTTPException) as missing_job:
         get_job_endpoint("missing-job", db=db_session)
 
     assert missing_job.value.status_code == 404
     assert missing_job.value.detail["code"] == "resource_not_found"
-

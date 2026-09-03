@@ -48,7 +48,7 @@ const pageStatusLabel = computed(() => {
   if (incidentState.isError.value) {
     return 'Incident unavailable'
   }
-  return incident.value?.status ?? 'Incident detail'
+  return incident.value ? formatStatusLabel(incident.value.status) : 'Incident detail'
 })
 
 const confidenceLabel = computed(() => {
@@ -66,30 +66,6 @@ const analysisTone = computed<StatusTone>(() => {
     return analysis.value.confidence >= 0.7 ? 'success' : 'warning'
   }
   return analysisState.isError.value ? 'warning' : 'neutral'
-})
-
-const metadataItems = computed(() => {
-  const current = incident.value
-  return [
-    ['Service', current?.service_name ?? 'Not available'],
-    ['Environment', current?.environment ?? 'Not available'],
-    ['Severity', current?.severity ?? 'Not available'],
-    ['Status', current?.status ?? 'Not available'],
-    ['Occurrences', String(current?.occurrence_count ?? 0)],
-    ['First seen', formatDateTime(current?.first_seen_at)],
-    ['Last seen', formatDateTime(current?.last_seen_at)]
-  ]
-})
-
-const sourceItems = computed(() => {
-  const current = incident.value
-  return [
-    ['Fingerprint', current?.fingerprint ?? 'Not available'],
-    ['Repository context', current?.repository_connection_id ? 'Linked' : 'Not linked'],
-    ['Log evidence', current?.source_log_connection_id ? 'Linked' : 'Not linked'],
-    ['Created', formatDateTime(current?.created_at)],
-    ['Updated', formatDateTime(current?.updated_at)]
-  ]
 })
 
 const deliveryItems = computed<DeliveryChannelSummary[]>(() => {
@@ -112,14 +88,9 @@ const deliveryItems = computed<DeliveryChannelSummary[]>(() => {
   ]
 })
 
-const deliverySummaryItems = computed(() => {
-  const state = incident.value?.delivery_state
-  return [
-    ['Overall status', state?.overall_status ?? 'not_started'],
-    ['Slack status', state?.slack?.status ?? 'not_started'],
-    ['Ticket status', state?.ticket?.status ?? 'not_started']
-  ]
-})
+const deliveryOverallStatus = computed(() =>
+  incident.value?.delivery_state?.overall_status ?? 'not_started'
+)
 
 const hasDeliveryErrors = computed(() =>
   deliveryItems.value.some((item) => Boolean(item.error))
@@ -143,32 +114,6 @@ const deliverButtonLabel = computed(() =>
 )
 const latestAnalyzeResult = computed(() => analyzeActionState.data.value)
 const latestDeliverResult = computed(() => deliverActionState.data.value)
-const incidentWorkflowItems = computed(() => {
-  const status = incident.value?.status ?? 'not_started'
-  const delivery = incident.value?.delivery_state?.overall_status ?? 'not_started'
-  return [
-    {
-      label: 'Queued',
-      value: status === 'queued' ? 'Active' : 'Clear',
-      tone: status === 'queued' ? 'warning' : 'neutral'
-    },
-    {
-      label: 'Running',
-      value: status === 'analyzing' || isActionRunning.value ? 'Active' : 'Idle',
-      tone: status === 'analyzing' || isActionRunning.value ? 'warning' : 'neutral'
-    },
-    {
-      label: 'Failed',
-      value: status === 'failed' || delivery === 'failed' || hasDeliveryErrors.value ? 'Needs review' : 'Clear',
-      tone: status === 'failed' || delivery === 'failed' || hasDeliveryErrors.value ? 'danger' : 'neutral'
-    },
-    {
-      label: 'Completed',
-      value: analysis.value || delivery === 'sent' ? 'Available' : 'Pending',
-      tone: analysis.value || delivery === 'sent' ? 'success' : 'neutral'
-    }
-  ]
-})
 
 async function refreshIncident() {
   if (!incidentId.value) {
@@ -222,29 +167,78 @@ async function runDelivery() {
 }
 
 function statusTone(status?: string | null): StatusTone {
-  if (!status || status === 'not_started') {
+  const normalized = status?.trim().toLowerCase()
+  if (!normalized || normalized === 'not_started') {
     return 'neutral'
   }
-  if (['completed', 'analysis_completed', 'notified', 'sent'].includes(status)) {
+  if (['completed', 'analysis_completed', 'notified', 'sent'].includes(normalized)) {
     return 'success'
   }
-  if (['failed', 'cancelled'].includes(status)) {
+  if (['failed', 'cancelled'].includes(normalized)) {
     return 'danger'
   }
   return 'warning'
 }
 
 function severityTone(severity?: string | null): StatusTone {
-  if (severity === 'critical' || severity === 'high') {
+  const normalized = severity?.trim().toLowerCase()
+  if (normalized === 'critical' || normalized === 'high') {
     return 'danger'
   }
-  if (severity === 'medium') {
+  if (normalized === 'medium') {
     return 'warning'
   }
-  if (severity === 'low') {
+  if (normalized === 'low') {
     return 'success'
   }
   return 'neutral'
+}
+
+function formatStatusLabel(value?: string | null): string {
+  if (!value) {
+    return 'Not Available'
+  }
+  const normalized = value.trim().toLowerCase()
+  const labels: Record<string, string> = {
+    analysis_completed: 'Analysis Complete',
+    analyzing: 'Analyzing',
+    cancelled: 'Cancelled',
+    completed: 'Completed',
+    failed: 'Failed',
+    new: 'New',
+    notified: 'Notified',
+    not_started: 'Not Delivered',
+    queued: 'Queued',
+    running: 'Running',
+    sent: 'Sent',
+    skipped: 'Skipped'
+  }
+  return labels[normalized] ?? titleCase(normalized.replaceAll('_', ' '))
+}
+
+function formatSeverityLabel(value?: string | null): string {
+  if (!value) {
+    return 'Unknown'
+  }
+  const normalized = value.trim().toLowerCase()
+  const labels: Record<string, string> = {
+    critical: 'Critical',
+    high: 'High',
+    medium: 'Medium',
+    low: 'Low'
+  }
+  return labels[normalized] ?? formatStatusLabel(normalized)
+}
+
+function titleCase(value: string): string {
+  return value.replace(/\b\w/g, (letter) => letter.toUpperCase())
+}
+
+function previewBlocks(value?: string | null): string[] {
+  return (value ?? '')
+    .split(/\n{2,}/)
+    .map((block) => block.trim())
+    .filter(Boolean)
 }
 
 function formatDateTime(value?: string | null): string {
@@ -296,12 +290,12 @@ onMounted(() => {
       <div class="dashboard-grid dashboard-grid--four">
         <article class="data-card">
           <p class="metric-label">Severity</p>
-          <p class="metric-value">{{ incident.severity }}</p>
+          <p class="metric-value">{{ formatSeverityLabel(incident.severity) }}</p>
           <p class="metric-note">Current incident impact</p>
         </article>
         <article class="data-card">
           <p class="metric-label">Status</p>
-          <p class="metric-value">{{ incident.status }}</p>
+          <p class="metric-value">{{ formatStatusLabel(incident.status) }}</p>
           <p class="metric-note">Analysis lifecycle</p>
         </article>
         <article class="data-card">
@@ -311,60 +305,10 @@ onMounted(() => {
         </article>
         <article class="data-card">
           <p class="metric-label">Delivery</p>
-          <p class="metric-value">{{ incident.delivery_state?.overall_status ?? 'not_started' }}</p>
+          <p class="metric-value">{{ formatStatusLabel(deliveryOverallStatus) }}</p>
           <p class="metric-note">Slack and ticket state</p>
         </article>
       </div>
-
-      <div class="workflow-state-strip">
-        <div
-          v-for="item in incidentWorkflowItems"
-          :key="item.label"
-          class="workflow-state-card"
-        >
-          <span class="state-dot" :class="`state-dot--${item.tone}`" />
-          <div>
-            <span>{{ item.label }}</span>
-            <strong>{{ item.value }}</strong>
-          </div>
-        </div>
-      </div>
-
-      <div class="setup-grid">
-        <article class="glass-panel setup-panel">
-          <div class="section-heading">
-            <h2>Incident metadata</h2>
-            <AppStatusPill :label="incident.severity" :tone="severityTone(incident.severity)" />
-          </div>
-          <div class="detail-list">
-            <div v-for="[label, value] in metadataItems" :key="label" class="detail-row">
-              <span>{{ label }}</span>
-              <strong>{{ value }}</strong>
-            </div>
-          </div>
-        </article>
-
-        <article class="glass-panel setup-panel">
-          <div class="section-heading">
-            <h2>Source references</h2>
-            <AppStatusPill :label="incident.status" :tone="statusTone(incident.status)" />
-          </div>
-          <div class="detail-list">
-            <div v-for="[label, value] in sourceItems" :key="label" class="detail-row">
-              <span>{{ label }}</span>
-              <strong>{{ value }}</strong>
-            </div>
-          </div>
-        </article>
-      </div>
-
-      <article class="glass-panel">
-        <div class="section-heading">
-          <h2>Summary</h2>
-          <AppStatusPill label="Detection metadata" tone="neutral" />
-        </div>
-        <p class="detail-copy">{{ incident.summary ?? 'No summary has been recorded yet.' }}</p>
-      </article>
 
       <article class="glass-panel">
         <div class="section-heading">
@@ -387,12 +331,12 @@ onMounted(() => {
         <div class="manual-action-grid">
           <section class="manual-action-card">
             <div class="manual-action-heading">
-              <div>
-                <span>Analysis</span>
+              <div class="manual-action-title">
                 <strong>{{ analyzeButtonLabel }}</strong>
               </div>
               <AppStatusPill
-                :label="analyzeActionState.isPending.value ? 'running' : latestAnalyzeResult?.status ?? 'ready'"
+                v-if="analyzeActionState.isPending.value || latestAnalyzeResult"
+                :label="analyzeActionState.isPending.value ? 'Running' : formatStatusLabel(latestAnalyzeResult?.status)"
                 :tone="analyzeActionState.isPending.value ? 'warning' : statusTone(latestAnalyzeResult?.status)"
               />
             </div>
@@ -406,35 +350,29 @@ onMounted(() => {
             </button>
             <div class="manual-action-status">
               <span>Last run</span>
-              <strong>{{ latestAnalyzeResult?.status ?? 'No manual run' }}</strong>
+              <strong>{{ latestAnalyzeResult ? formatStatusLabel(latestAnalyzeResult.status) : 'No manual run' }}</strong>
             </div>
           </section>
 
           <section class="manual-action-card">
-            <div class="manual-action-heading">
-              <div>
-                <span>Delivery</span>
-                <strong>{{ deliverButtonLabel }}</strong>
+            <div class="manual-action-heading manual-action-heading--delivery">
+              <div class="manual-action-title">
+                <strong>Deliver</strong>
               </div>
-              <AppStatusPill
-                :label="deliverActionState.isPending.value ? 'running' : latestDeliverResult?.status ?? 'ready'"
-                :tone="deliverActionState.isPending.value ? 'warning' : statusTone(latestDeliverResult?.status)"
-              />
-            </div>
-
-            <div class="toggle-row">
-              <label class="toggle-option">
-                <input v-model="deliverSlack" type="checkbox">
-                <span>Slack</span>
-              </label>
-              <label class="toggle-option">
-                <input v-model="deliverTicket" type="checkbox">
-                <span>Ticket</span>
-              </label>
-              <label class="toggle-option">
-                <input v-model="forceDeliveryRetry" type="checkbox">
-                <span>Force retry</span>
-              </label>
+              <div class="toggle-row manual-delivery-options">
+                <label class="toggle-option">
+                  <input v-model="deliverSlack" type="checkbox">
+                  <span>Slack</span>
+                </label>
+                <label class="toggle-option">
+                  <input v-model="deliverTicket" type="checkbox">
+                  <span>Ticket</span>
+                </label>
+                <label class="toggle-option">
+                  <input v-model="forceDeliveryRetry" type="checkbox">
+                  <span>Force retry</span>
+                </label>
+              </div>
             </div>
 
             <button
@@ -448,7 +386,7 @@ onMounted(() => {
             <div class="manual-action-status">
               <span>Last result</span>
               <strong>
-                {{ latestDeliverResult ? `${latestDeliverResult.deliveries.length} delivery records` : 'No manual run' }}
+                {{ latestDeliverResult ? formatStatusLabel(latestDeliverResult.status) : 'No manual run' }}
               </strong>
             </div>
           </section>
@@ -488,7 +426,7 @@ onMounted(() => {
           <aside class="analysis-score-card">
             <span>Confidence</span>
             <strong>{{ confidenceLabel }}</strong>
-            <AppStatusPill :label="analysis.severity" :tone="severityTone(analysis.severity)" />
+            <AppStatusPill :label="formatSeverityLabel(analysis.severity)" :tone="severityTone(analysis.severity)" />
           </aside>
         </div>
       </article>
@@ -505,7 +443,7 @@ onMounted(() => {
               :key="`${evidence.type}-${evidence.source}-${evidence.detail}`"
               class="analysis-list-row"
             >
-              <AppStatusPill :label="evidence.type" tone="neutral" />
+              <AppStatusPill :label="formatStatusLabel(evidence.type)" tone="neutral" />
               <div>
                 <strong>{{ evidence.source }}</strong>
                 <span>{{ evidence.detail }}</span>
@@ -533,7 +471,11 @@ onMounted(() => {
             <h2>Slack preview</h2>
             <AppStatusPill label="Message" tone="neutral" />
           </div>
-          <p class="analysis-preview">{{ analysis.slack_message }}</p>
+          <div class="analysis-preview">
+            <p v-for="block in previewBlocks(analysis.slack_message)" :key="block">
+              {{ block }}
+            </p>
+          </div>
         </article>
 
         <article class="glass-panel setup-panel">
@@ -543,7 +485,9 @@ onMounted(() => {
           </div>
           <div class="analysis-ticket">
             <strong>{{ analysis.ticket_title }}</strong>
-            <p>{{ analysis.ticket_body }}</p>
+            <p v-for="block in previewBlocks(analysis.ticket_body)" :key="block">
+              {{ block }}
+            </p>
           </div>
         </article>
       </div>
@@ -558,29 +502,21 @@ onMounted(() => {
               tone="danger"
             />
             <AppStatusPill
-              :label="incident.delivery_state?.overall_status ?? 'not_started'"
-              :tone="statusTone(incident.delivery_state?.overall_status)"
+              :label="formatStatusLabel(deliveryOverallStatus)"
+              :tone="statusTone(deliveryOverallStatus)"
             />
           </div>
         </div>
 
-        <div class="delivery-detail-layout">
-          <section class="detail-list">
-            <div v-for="[label, value] in deliverySummaryItems" :key="label" class="detail-row">
-              <span>{{ label }}</span>
-              <strong>{{ value }}</strong>
-            </div>
-          </section>
-
-          <section class="delivery-state-grid">
+        <div v-if="incident.delivery_state" class="delivery-state-grid delivery-state-grid--compact">
             <div
               v-for="item in deliveryItems"
               :key="item.label"
-              class="delivery-state-card delivery-state-card--detailed"
+              class="delivery-state-card"
             >
               <div class="delivery-card-header">
                 <span>{{ item.label }}</span>
-                <AppStatusPill :label="item.status" :tone="statusTone(item.status)" />
+                <AppStatusPill :label="formatStatusLabel(item.status)" :tone="statusTone(item.status)" />
               </div>
               <div class="delivery-card-detail">
                 <span>Target</span>
@@ -590,28 +526,28 @@ onMounted(() => {
                 <span>External link</span>
                 <a v-if="item.url" :href="item.url" target="_blank" rel="noreferrer">
                   Open {{ item.label }}
+                  <svg class="external-link-icon" viewBox="0 0 16 16" aria-hidden="true">
+                    <path d="M10 2h4v4h-1.4V4.4L7.2 9.8l-1-1 5.4-5.4H10V2Z" />
+                    <path d="M3.5 3.5h4V5h-3v6.5H11v-3h1.5v4.5h-9.5V3.5Z" />
+                  </svg>
                 </a>
                 <strong v-else>No external link</strong>
               </div>
               <div
+                v-if="item.error"
                 class="delivery-card-detail"
                 :class="{ 'delivery-card-detail--error': item.error }"
               >
                 <span>Error</span>
-                <strong>{{ item.error ?? 'None' }}</strong>
+                <strong>{{ item.error }}</strong>
               </div>
             </div>
-          </section>
         </div>
 
         <div v-if="!incident.delivery_state" class="empty-state-row delivery-empty-state">
           Delivery has not been attempted for this incident.
         </div>
-        <div v-else-if="!hasDeliveryErrors" class="delivery-success-note">
-          <span class="state-dot" :class="`state-dot--${statusTone(incident.delivery_state.overall_status)}`" />
-          <strong>No delivery errors recorded on the incident response.</strong>
-        </div>
-        <div v-else class="delivery-error-list">
+        <div v-else-if="hasDeliveryErrors" class="delivery-error-list">
           <div
             v-for="item in deliveryItems.filter((deliveryItem) => deliveryItem.error)"
             :key="`${item.label}-${item.error}`"

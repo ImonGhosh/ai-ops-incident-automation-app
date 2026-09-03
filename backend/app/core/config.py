@@ -61,18 +61,6 @@ def _env_csv_list(
     return [item.strip() for item in raw_value.split(",") if item.strip()]
 
 
-def _env_string(
-    env_values: dict[str, str],
-    key: str,
-    default: str,
-) -> str:
-    raw_value = env_values.get(key)
-    value = default if raw_value is None or raw_value == "" else raw_value.strip()
-    if not value:
-        raise ValueError(f"{key} must not be empty.")
-    return value
-
-
 class Settings:
     def __init__(self, env_values: dict[str, str] | None = None) -> None:
         if env_values is None:
@@ -84,11 +72,6 @@ class Settings:
 
         self.app_name = env_values.get("APP_NAME", "ai-ops-incident-backend")
         self.app_env = env_values.get("APP_ENV", "local")
-        self.runtime_profile = _env_string(
-            env_values,
-            "RUNTIME_PROFILE",
-            "local-dev",
-        )
         self.queue_mode = _env_choice(
             env_values,
             "QUEUE_MODE",
@@ -106,6 +89,12 @@ class Settings:
             "STORAGE_MODE",
             "local",
             {"local", "cloud"},
+        )
+        self.worker_mode = _env_choice(
+            env_values,
+            "WORKER_MODE",
+            "terminal_driven",
+            {"terminal_driven", "cloud"},
         )
         self.api_version = env_values.get("API_VERSION", "v1")
         self.app_version = env_values.get("APP_VERSION", "0.1.0")
@@ -127,6 +116,18 @@ class Settings:
         )
         self.loki_username = env_values.get("LOKI_USERNAME") or None
         self.loki_token = env_values.get("LOKI_TOKEN") or None
+        self.github_api_base_url = env_values.get(
+            "GITHUB_API_BASE_URL",
+            "https://api.github.com",
+        ).rstrip("/")
+        self.github_api_token = (
+            env_values.get("GITHUB_API_TOKEN") or env_values.get("GITHUB_TOKEN") or None
+        )
+        self.github_validation_timeout_seconds = _env_positive_int(
+            env_values,
+            "GITHUB_VALIDATION_TIMEOUT_SECONDS",
+            10,
+        )
         self.loki_query_timeout_seconds = _env_positive_int(
             env_values,
             "LOKI_QUERY_TIMEOUT_SECONDS",
@@ -238,6 +239,10 @@ class Settings:
     @property
     def loki_query_timeout(self) -> float:
         return float(self.loki_query_timeout_seconds)
+
+    @property
+    def github_validation_timeout(self) -> float:
+        return float(self.github_validation_timeout_seconds)
 
     @property
     def loki_max_query_window(self) -> timedelta:

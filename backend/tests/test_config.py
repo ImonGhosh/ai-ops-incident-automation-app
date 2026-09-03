@@ -8,7 +8,6 @@ from app.core.config import Settings
 def test_loki_settings_defaults_are_safe():
     settings = Settings(env_values={})
 
-    assert settings.runtime_profile == "local-dev"
     assert settings.queue_mode == "local"
     assert settings.agent_runtime == "local"
     assert settings.storage_mode == "local"
@@ -18,6 +17,9 @@ def test_loki_settings_defaults_are_safe():
     ]
     assert settings.loki_username is None
     assert settings.loki_token is None
+    assert settings.github_api_base_url == "https://api.github.com"
+    assert settings.github_api_token is None
+    assert settings.github_validation_timeout_seconds == 10
     assert settings.loki_query_timeout_seconds == 10
     assert settings.loki_max_query_window_minutes == 15
     assert settings.loki_default_lookback_minutes == 5
@@ -44,6 +46,7 @@ def test_loki_settings_defaults_are_safe():
     assert settings.ticket_project_key is None
     assert settings.ticket_repository is None
     assert settings.ticket_api_token is None
+    assert settings.github_validation_timeout == 10.0
     assert settings.loki_query_timeout == 10.0
     assert settings.loki_max_query_window == timedelta(minutes=15)
     assert settings.loki_default_lookback == timedelta(minutes=5)
@@ -52,12 +55,14 @@ def test_loki_settings_defaults_are_safe():
 def test_loki_settings_parse_environment_values():
     settings = Settings(
         env_values={
-            "RUNTIME_PROFILE": "desktop-local",
             "QUEUE_MODE": "sqs",
             "AGENT_RUNTIME": "agentcore",
             "STORAGE_MODE": "cloud",
             "LOKI_USERNAME": "123456",
             "LOKI_TOKEN": "secret",
+            "GITHUB_API_BASE_URL": "https://github.example/api/v3/",
+            "GITHUB_API_TOKEN": "github-secret",
+            "GITHUB_VALIDATION_TIMEOUT_SECONDS": "15",
             "LOKI_QUERY_TIMEOUT_SECONDS": "30",
             "LOKI_MAX_QUERY_WINDOW_MINUTES": "60",
             "LOKI_DEFAULT_LOOKBACK_MINUTES": "10",
@@ -90,7 +95,6 @@ def test_loki_settings_parse_environment_values():
         }
     )
 
-    assert settings.runtime_profile == "desktop-local"
     assert settings.queue_mode == "sqs"
     assert settings.agent_runtime == "agentcore"
     assert settings.storage_mode == "cloud"
@@ -100,6 +104,9 @@ def test_loki_settings_parse_environment_values():
     ]
     assert settings.loki_username == "123456"
     assert settings.loki_token == "secret"
+    assert settings.github_api_base_url == "https://github.example/api/v3"
+    assert settings.github_api_token == "github-secret"
+    assert settings.github_validation_timeout_seconds == 15
     assert settings.loki_query_timeout_seconds == 30
     assert settings.loki_max_query_window_minutes == 60
     assert settings.loki_default_lookback_minutes == 10
@@ -154,7 +161,6 @@ def test_runtime_mode_settings_normalize_choice_values():
         ("QUEUE_MODE", "memory", "QUEUE_MODE"),
         ("AGENT_RUNTIME", "pydantic-ai", "AGENT_RUNTIME"),
         ("STORAGE_MODE", "filesystem", "STORAGE_MODE"),
-        ("RUNTIME_PROFILE", " ", "RUNTIME_PROFILE"),
     ],
 )
 def test_runtime_mode_settings_reject_invalid_values(key, value, match):
@@ -204,6 +210,7 @@ def test_delivery_settings_reject_invalid_choices(key, value, match):
     ("key", "value"),
     [
         ("LOKI_QUERY_TIMEOUT_SECONDS", "0"),
+        ("GITHUB_VALIDATION_TIMEOUT_SECONDS", "0"),
         ("LOKI_MAX_QUERY_WINDOW_MINUTES", "-1"),
         ("LOKI_DEFAULT_LOOKBACK_MINUTES", "abc"),
         ("LOKI_DEFAULT_LIMIT", "0"),

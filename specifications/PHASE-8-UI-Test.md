@@ -36,7 +36,6 @@ Do not delete `backend\.env` or `demo_order_service\observability\alloy\.env`.
 In `ai-ops-incident-automation-app\backend\.env`, verify:
 
 ```text
-RUNTIME_PROFILE=local-dev
 QUEUE_MODE=local
 AGENT_RUNTIME=local
 STORAGE_MODE=local

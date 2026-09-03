@@ -3,6 +3,7 @@ import { computed, onMounted, ref } from 'vue'
 import type { IncidentResponse } from '~/types/api'
 
 type StatusTone = 'neutral' | 'success' | 'warning' | 'danger'
+type IncidentStateFilter = 'open' | 'resolved' | 'all'
 
 type DistributionRow = {
   label: string
@@ -11,36 +12,63 @@ type DistributionRow = {
   tone: StatusTone
 }
 
+type SeverityBucketKey = 'critical' | 'high' | 'medium' | 'low' | 'unknown'
+
+type SeverityBucketRow = {
+  key: SeverityBucketKey
+  label: string
+  count: number
+  percent: number
+  tone: StatusTone
+}
+
+const STANDARD_SEVERITY_BUCKETS: Array<Omit<SeverityBucketRow, 'count' | 'percent'>> = [
+  { key: 'critical', label: 'Critical', tone: 'danger' },
+  { key: 'high', label: 'High', tone: 'danger' },
+  { key: 'medium', label: 'Medium', tone: 'warning' },
+  { key: 'low', label: 'Low', tone: 'success' }
+]
+const UNKNOWN_SEVERITY_BUCKET: Omit<SeverityBucketRow, 'count' | 'percent'> = {
+  key: 'unknown',
+  label: 'Unknown',
+  tone: 'neutral'
+}
+
 const backend = useBackendApi()
 const incidentsState = useClientAsyncState<IncidentResponse[]>()
 
+const stateFilter = ref<IncidentStateFilter>('open')
 const statusFilter = ref('all')
 const severityFilter = ref('all')
 const serviceFilter = ref('all')
-const environmentFilter = ref('all')
 const deliveryFilter = ref('all')
 
 const incidents = computed(() => incidentsState.data.value ?? [])
+const stateScopedIncidents = computed(() =>
+  incidents.value.filter((incident) => matchesStateFilter(stateFilter.value, incident))
+)
 const filteredIncidents = computed(() =>
-  incidents.value.filter((incident) => {
+  stateScopedIncidents.value.filter((incident) => {
     return (
       matchesFilter(statusFilter.value, incident.status) &&
-      matchesFilter(severityFilter.value, incident.severity) &&
+      matchesSeverityFilter(severityFilter.value, incident.severity) &&
       matchesFilter(serviceFilter.value, incident.service_name) &&
-      matchesFilter(environmentFilter.value, incident.environment) &&
       matchesFilter(deliveryFilter.value, deliveryStatus(incident))
     )
   })
 )
 
-const statusOptions = computed(() => uniqueOptions(incidents.value.map((incident) => incident.status)))
-const severityOptions = computed(() => uniqueOptions(incidents.value.map((incident) => incident.severity)))
-const serviceOptions = computed(() => uniqueOptions(incidents.value.map((incident) => incident.service_name)))
-const environmentOptions = computed(() =>
-  uniqueOptions(incidents.value.map((incident) => incident.environment))
-)
+const statusOptions = computed(() => uniqueOptions(stateScopedIncidents.value.map((incident) => incident.status)))
+const severityOptions = computed(() => {
+  const hasUnknown = stateScopedIncidents.value.some(
+    (incident) => normalizeSeverityBucketKey(incident.severity) === 'unknown'
+  )
+  const options = STANDARD_SEVERITY_BUCKETS.map((bucket) => bucket.key)
+  return hasUnknown ? [...options, UNKNOWN_SEVERITY_BUCKET.key] : options
+})
+const serviceOptions = computed(() => uniqueOptions(stateScopedIncidents.value.map((incident) => incident.service_name)))
 const deliveryOptions = computed(() =>
-  uniqueOptions(incidents.value.map((incident) => deliveryStatus(incident)))
+  uniqueOptions(stateScopedIncidents.value.map((incident) => deliveryStatus(incident)))
 )
 
 const visibleCount = computed(() => filteredIncidents.value.length)
@@ -52,9 +80,6 @@ const analysisCompleted = computed(
     filteredIncidents.value.filter((incident) =>
       ['analysis_completed', 'notified', 'completed'].includes(incident.status)
     ).length
-)
-const analysisFailed = computed(
-  () => filteredIncidents.value.filter((incident) => incident.status === 'failed').length
 )
 const slackSent = computed(
   () =>
@@ -75,13 +100,73 @@ const deliveryFailures = computed(() =>
     return count + slackFailed + ticketFailed
   }, 0)
 )
+const needsAttention = computed(
+  () => filteredIncidents.value.filter((incident) => incidentNeedsAttention(incident)).length
+)
+const summaryCards = computed(() => [
+  {
+    label: stateFilter.value === 'resolved'
+      ? 'Resolved incidents'
+      : stateFilter.value === 'all'
+        ? 'Total incidents'
+        : 'Open incidents',
+    value: String(visibleCount.value),
+    note: `${stateScopedIncidents.value.length} incidents before filters`,
+    tone: 'neutral' as StatusTone
+  },
+  {
+    label: 'Occurrences',
+    value: String(totalOccurrences.value),
+    note: 'Total log occurrences',
+    tone: totalOccurrences.value > 0 ? 'warning' as StatusTone : 'neutral' as StatusTone
+  },
+  {
+    label: 'Analysis complete',
+    value: String(analysisCompleted.value),
+    note: 'Incidents ready for review',
+    tone: analysisCompleted.value > 0 ? 'success' as StatusTone : 'neutral' as StatusTone
+  },
+  {
+    label: 'Needs attention',
+    value: String(needsAttention.value),
+    note: 'Failed or pending delivery',
+    tone: needsAttention.value > 0 ? 'warning' as StatusTone : 'success' as StatusTone
+  },
+  {
+    label: 'Slack sent',
+    value: String(slackSent.value),
+    note: 'Incident notifications',
+    tone: slackSent.value > 0 ? 'success' as StatusTone : 'neutral' as StatusTone
+  },
+  {
+    label: 'Tickets created',
+    value: String(ticketsCreated.value),
+    note: 'Ticket delivery sent',
+    tone: ticketsCreated.value > 0 ? 'success' as StatusTone : 'neutral' as StatusTone
+  }
+])
 
-const severityRows = computed(() =>
-  distributionRows(
-    countBy(filteredIncidents.value, (incident) => incident.severity),
-    visibleCount.value,
-    severityTone
+const severityBuckets = computed<SeverityBucketRow[]>(() => {
+  const counts = countBy(filteredIncidents.value, (incident) =>
+    normalizeSeverityBucketKey(incident.severity)
   )
+  const rows = STANDARD_SEVERITY_BUCKETS.map((bucket) => ({
+    ...bucket,
+    count: counts[bucket.key] ?? 0,
+    percent: percentOf(counts[bucket.key] ?? 0, visibleCount.value)
+  }))
+  const unknownCount = counts[UNKNOWN_SEVERITY_BUCKET.key] ?? 0
+  if (unknownCount > 0) {
+    rows.push({
+      ...UNKNOWN_SEVERITY_BUCKET,
+      count: unknownCount,
+      percent: percentOf(unknownCount, visibleCount.value)
+    })
+  }
+  return rows
+})
+const maxSeverityCount = computed(() =>
+  Math.max(1, ...severityBuckets.value.map((bucket) => bucket.count))
 )
 const statusRows = computed(() =>
   distributionRows(
@@ -90,6 +175,11 @@ const statusRows = computed(() =>
     statusTone
   )
 )
+
+const statusChartStyle = computed(() => ({
+  background: chartGradient(statusRows.value)
+}))
+
 const deliveryRows = computed(() =>
   distributionRows(
     countBy(filteredIncidents.value, (incident) => deliveryStatus(incident)),
@@ -101,19 +191,16 @@ const deliveryChannelRows = computed(() => [
   {
     label: 'Slack sent',
     count: slackSent.value,
-    percent: percentOf(slackSent.value, visibleCount.value),
     tone: 'success' as StatusTone
   },
   {
     label: 'Tickets created',
     count: ticketsCreated.value,
-    percent: percentOf(ticketsCreated.value, visibleCount.value),
     tone: 'success' as StatusTone
   },
   {
     label: 'Delivery failures',
     count: deliveryFailures.value,
-    percent: percentOf(deliveryFailures.value, Math.max(visibleCount.value * 2, 1)),
     tone: deliveryFailures.value > 0 ? 'danger' as StatusTone : 'neutral' as StatusTone
   }
 ])
@@ -125,62 +212,33 @@ const failedDeliveryIncidents = computed(() =>
     )
   })
 )
-const metricStateItems = computed(() => [
-  {
-    label: 'Loading',
-    value: incidentsState.isPending.value ? 'Active' : 'Idle',
-    tone: incidentsState.isPending.value ? 'warning' : 'neutral'
-  },
-  {
-    label: 'Empty',
-    value: incidents.value.length === 0 && !incidentsState.isPending.value ? 'No data' : 'Clear',
-    tone: incidents.value.length === 0 && !incidentsState.isPending.value ? 'warning' : 'neutral'
-  },
-  {
-    label: 'Failed',
-    value: incidentsState.isError.value ? 'Needs review' : 'Clear',
-    tone: incidentsState.isError.value ? 'danger' : 'neutral'
-  },
-  {
-    label: 'Completed',
-    value: visibleCount.value > 0 ? 'Rendered' : 'Pending',
-    tone: visibleCount.value > 0 ? 'success' : 'neutral'
-  }
-])
-
-const pageTone = computed<StatusTone>(() => {
-  if (incidentsState.isError.value) {
-    return 'danger'
-  }
-  if (incidentsState.isPending.value) {
-    return 'warning'
-  }
-  return incidents.value.length > 0 ? 'success' : 'neutral'
-})
-const pageStatusLabel = computed(() => {
-  if (incidentsState.isPending.value) {
-    return 'Loading metrics'
-  }
-  if (incidentsState.isError.value) {
-    return 'Metrics unavailable'
-  }
-  return `${visibleCount.value} of ${incidents.value.length} incidents`
-})
 
 async function refreshMetrics() {
   await incidentsState.execute(() => backend.listIncidents())
 }
 
 function resetFilters() {
+  stateFilter.value = 'open'
   statusFilter.value = 'all'
   severityFilter.value = 'all'
   serviceFilter.value = 'all'
-  environmentFilter.value = 'all'
   deliveryFilter.value = 'all'
 }
 
 function matchesFilter(filter: string, value?: string | null): boolean {
   return filter === 'all' || value === filter
+}
+
+function matchesSeverityFilter(filter: string, value?: string | null): boolean {
+  return filter === 'all' || normalizeSeverityBucketKey(value) === filter
+}
+
+function matchesStateFilter(filter: IncidentStateFilter, incident: IncidentResponse): boolean {
+  if (filter === 'all') {
+    return true
+  }
+  const resolved = Boolean(incident.resolved_at)
+  return filter === 'resolved' ? resolved : !resolved
 }
 
 function uniqueOptions(values: Array<string | null | undefined>): string[] {
@@ -217,6 +275,32 @@ function percentOf(count: number, total: number): number {
   return Math.round((count / total) * 100)
 }
 
+function chartGradient(rows: DistributionRow[]): string {
+  if (!rows.length) {
+    return 'rgba(16, 20, 23, 0.08)'
+  }
+  let offset = 0
+  const segments = rows.map((row) => {
+    const start = offset
+    offset += row.percent
+    return `${toneColor(row.tone)} ${start}% ${offset}%`
+  })
+  if (offset < 100) {
+    segments.push(`rgba(16, 20, 23, 0.08) ${offset}% 100%`)
+  }
+  return `conic-gradient(${segments.join(', ')})`
+}
+
+function toneColor(tone: StatusTone): string {
+  const colors: Record<StatusTone, string> = {
+    neutral: 'var(--color-running)',
+    success: 'var(--color-success)',
+    warning: 'var(--color-warning)',
+    danger: 'var(--color-danger)'
+  }
+  return colors[tone]
+}
+
 function deliveryStatus(incident: IncidentResponse): string {
   return incident.delivery_state?.overall_status ?? 'not_started'
 }
@@ -232,6 +316,29 @@ function deliveryError(incident: IncidentResponse): string {
   ].filter(Boolean).join(' | ')
 }
 
+function analysisComplete(incident: IncidentResponse): boolean {
+  return ['analysis_completed', 'notified', 'completed'].includes(incident.status)
+}
+
+function deliveryFailed(incident: IncidentResponse): boolean {
+  return (
+    deliveryStatus(incident) === 'failed' ||
+    incident.delivery_state?.slack?.status === 'failed' ||
+    incident.delivery_state?.ticket?.status === 'failed'
+  )
+}
+
+function incidentNeedsAttention(incident: IncidentResponse): boolean {
+  if (incident.resolved_at) {
+    return false
+  }
+  return (
+    ['queued', 'analyzing', 'failed'].includes(incident.status) ||
+    deliveryFailed(incident) ||
+    (analysisComplete(incident) && deliveryStatus(incident) !== 'sent')
+  )
+}
+
 function statusTone(status?: string | null): StatusTone {
   if (!status || status === 'not_started') {
     return 'neutral'
@@ -245,17 +352,56 @@ function statusTone(status?: string | null): StatusTone {
   return 'warning'
 }
 
-function severityTone(severity?: string | null): StatusTone {
-  if (severity === 'critical' || severity === 'high') {
-    return 'danger'
+function normalizeSeverityBucketKey(severity?: string | null): SeverityBucketKey {
+  const normalized = severity?.trim().toLowerCase()
+  if (
+    normalized === 'critical' ||
+    normalized === 'high' ||
+    normalized === 'medium' ||
+    normalized === 'low'
+  ) {
+    return normalized
   }
-  if (severity === 'medium') {
-    return 'warning'
+  return 'unknown'
+}
+
+function severityBarHeight(count: number): string {
+  if (count <= 0) {
+    return '0%'
   }
-  if (severity === 'low') {
-    return 'success'
+  return `${Math.max(22, Math.round((count / maxSeverityCount.value) * 100))}%`
+}
+
+function formatStatusLabel(value?: string | null): string {
+  if (!value) {
+    return 'Unknown'
   }
-  return 'neutral'
+  const labels: Record<string, string> = {
+    analysis_completed: 'Analysis Completed',
+    analyzing: 'Analyzing',
+    cancelled: 'Cancelled',
+    completed: 'Completed',
+    failed: 'Failed',
+    new: 'New',
+    notified: 'Notified',
+    not_started: 'Not Started',
+    queued: 'Queued',
+    running: 'Running',
+    sent: 'Sent',
+    skipped: 'Skipped'
+  }
+  return labels[value] ?? value.replaceAll('_', ' ')
+}
+
+function formatSeverityLabel(value?: string | null): string {
+  if (!value) {
+    return 'Unknown'
+  }
+  const normalized = normalizeSeverityBucketKey(value)
+  if (normalized !== 'unknown') {
+    return STANDARD_SEVERITY_BUCKETS.find((bucket) => bucket.key === normalized)?.label ?? 'Unknown'
+  }
+  return 'Unknown'
 }
 
 onMounted(() => {
@@ -267,11 +413,12 @@ onMounted(() => {
   <section class="page-surface">
     <header class="page-header">
       <div>
-        <p class="eyebrow">Metrics</p>
-        <h1>Operational pulse</h1>
+        <h1>Incident Metrics</h1>
+        <p class="page-intro">
+          Track incident volume, analysis outcomes, and delivery performance.
+        </p>
       </div>
       <div class="page-actions">
-        <AppStatusPill :label="pageStatusLabel" :tone="pageTone" />
         <button
           class="button-secondary"
           type="button"
@@ -288,23 +435,12 @@ onMounted(() => {
       <span>{{ incidentsState.error.value.message }}</span>
     </div>
 
-    <div class="workflow-state-strip">
-      <div
-        v-for="item in metricStateItems"
-        :key="item.label"
-        class="workflow-state-card"
-      >
-        <span class="state-dot" :class="`state-dot--${item.tone}`" />
-        <div>
-          <span>{{ item.label }}</span>
-          <strong>{{ item.value }}</strong>
-        </div>
-      </div>
-    </div>
-
     <div class="glass-panel">
       <div class="section-heading">
-        <h2>Metric filters</h2>
+        <div class="section-title-block">
+          <h2>Metric scope</h2>
+          <p>Filter dashboard totals by incident state, lifecycle status, service, severity, and delivery outcome.</p>
+        </div>
         <button class="button-secondary" type="button" @click="resetFilters">
           Reset
         </button>
@@ -312,11 +448,19 @@ onMounted(() => {
 
       <div class="incident-filter-bar" aria-label="Metric filters">
         <label class="form-field">
+          <span>State</span>
+          <select v-model="stateFilter">
+            <option value="open">Open</option>
+            <option value="resolved">Resolved</option>
+            <option value="all">All</option>
+          </select>
+        </label>
+        <label class="form-field">
           <span>Status</span>
           <select v-model="statusFilter">
             <option value="all">All statuses</option>
             <option v-for="option in statusOptions" :key="option" :value="option">
-              {{ option }}
+              {{ formatStatusLabel(option) }}
             </option>
           </select>
         </label>
@@ -325,7 +469,7 @@ onMounted(() => {
           <select v-model="severityFilter">
             <option value="all">All severities</option>
             <option v-for="option in severityOptions" :key="option" :value="option">
-              {{ option }}
+              {{ formatSeverityLabel(option) }}
             </option>
           </select>
         </label>
@@ -339,20 +483,11 @@ onMounted(() => {
           </select>
         </label>
         <label class="form-field">
-          <span>Environment</span>
-          <select v-model="environmentFilter">
-            <option value="all">All environments</option>
-            <option v-for="option in environmentOptions" :key="option" :value="option">
-              {{ option }}
-            </option>
-          </select>
-        </label>
-        <label class="form-field">
           <span>Delivery</span>
           <select v-model="deliveryFilter">
             <option value="all">All delivery states</option>
             <option v-for="option in deliveryOptions" :key="option" :value="option">
-              {{ option }}
+              {{ formatStatusLabel(option) }}
             </option>
           </select>
         </label>
@@ -360,35 +495,18 @@ onMounted(() => {
     </div>
 
     <div class="dashboard-grid dashboard-grid--six">
-      <article class="data-card">
-        <p class="metric-label">Detected</p>
-        <p class="metric-value">{{ visibleCount }}</p>
-        <p class="metric-note">{{ incidents.length }} total incidents</p>
-      </article>
-      <article class="data-card">
-        <p class="metric-label">Occurrences</p>
-        <p class="metric-value">{{ totalOccurrences }}</p>
-        <p class="metric-note">Filtered event volume</p>
-      </article>
-      <article class="data-card">
-        <p class="metric-label">Analysis OK</p>
-        <p class="metric-value">{{ analysisCompleted }}</p>
-        <p class="metric-note">Completed incidents</p>
-      </article>
-      <article class="data-card">
-        <p class="metric-label">Analysis failed</p>
-        <p class="metric-value">{{ analysisFailed }}</p>
-        <p class="metric-note">Failed incidents</p>
-      </article>
-      <article class="data-card">
-        <p class="metric-label">Slack</p>
-        <p class="metric-value">{{ slackSent }}</p>
-        <p class="metric-note">Notifications sent</p>
-      </article>
-      <article class="data-card">
-        <p class="metric-label">Tickets</p>
-        <p class="metric-value">{{ ticketsCreated }}</p>
-        <p class="metric-note">Created tickets</p>
+      <article
+        v-for="card in summaryCards"
+        :key="card.label"
+        class="data-card metric-summary-card"
+        :class="`metric-summary-card--${card.tone}`"
+      >
+        <div class="metric-summary-card-heading">
+          <p class="metric-label">{{ card.label }}</p>
+          <span class="state-dot" :class="`state-dot--${card.tone}`" />
+        </div>
+        <p class="metric-value">{{ card.value }}</p>
+        <p class="metric-note">{{ card.note }}</p>
       </article>
     </div>
 
@@ -406,22 +524,25 @@ onMounted(() => {
       <article class="glass-panel metric-chart-panel">
         <div class="section-heading">
           <h2>Severity distribution</h2>
-          <AppStatusPill :label="`${visibleCount} incidents`" tone="neutral" />
         </div>
-        <div class="metric-bar-list">
-          <div v-for="row in severityRows" :key="row.label" class="metric-bar-row">
-            <div class="metric-bar-meta">
-              <span>{{ row.label }}</span>
-              <strong>{{ row.count }}</strong>
+        <div class="metric-severity-histogram">
+          <div
+            v-for="bucket in severityBuckets"
+            :key="bucket.key"
+            class="metric-severity-bin"
+          >
+            <div class="metric-severity-bar-track">
+              <div
+                v-if="bucket.count > 0"
+                class="metric-severity-bar"
+                :class="`metric-severity-bar--${bucket.tone}`"
+                :style="{ height: severityBarHeight(bucket.count) }"
+              >
+                <span>{{ bucket.count }}</span>
+              </div>
             </div>
-            <div class="metric-bar-track">
-              <span
-                class="metric-bar-fill"
-                :class="`metric-bar-fill--${row.tone}`"
-                :style="{ width: `${row.percent}%` }"
-              />
-            </div>
-            <small>{{ row.percent }}%</small>
+            <strong>{{ bucket.label }}</strong>
+            <small>{{ bucket.percent }}%</small>
           </div>
         </div>
       </article>
@@ -429,95 +550,104 @@ onMounted(() => {
       <article class="glass-panel metric-chart-panel">
         <div class="section-heading">
           <h2>Status distribution</h2>
-          <AppStatusPill label="Lifecycle" tone="neutral" />
         </div>
-        <div class="metric-bar-list">
-          <div v-for="row in statusRows" :key="row.label" class="metric-bar-row">
-            <div class="metric-bar-meta">
-              <span>{{ row.label }}</span>
-              <strong>{{ row.count }}</strong>
+        <div class="metric-status-donut-layout">
+          <div class="metric-status-donut" :style="statusChartStyle">
+            <div>
+              <strong>{{ visibleCount }}</strong>
+              <span>incidents</span>
             </div>
-            <div class="metric-bar-track">
-              <span
-                class="metric-bar-fill"
-                :class="`metric-bar-fill--${row.tone}`"
-                :style="{ width: `${row.percent}%` }"
-              />
-            </div>
-            <small>{{ row.percent }}%</small>
           </div>
-        </div>
-      </article>
-
-      <article class="glass-panel metric-chart-panel">
-        <div class="section-heading">
-          <h2>Delivery status</h2>
-          <AppStatusPill :label="`${deliveryFailures} failures`" :tone="deliveryFailures > 0 ? 'danger' : 'success'" />
-        </div>
-        <div class="metric-bar-list">
-          <div v-for="row in deliveryRows" :key="row.label" class="metric-bar-row">
-            <div class="metric-bar-meta">
-              <span>{{ row.label }}</span>
-              <strong>{{ row.count }}</strong>
-            </div>
-            <div class="metric-bar-track">
-              <span
-                class="metric-bar-fill"
-                :class="`metric-bar-fill--${row.tone}`"
-                :style="{ width: `${row.percent}%` }"
-              />
-            </div>
-            <small>{{ row.percent }}%</small>
-          </div>
-        </div>
-      </article>
-
-      <article class="glass-panel metric-chart-panel">
-        <div class="section-heading">
-          <h2>Delivery channels</h2>
-          <AppStatusPill label="Slack and tickets" tone="neutral" />
-        </div>
-        <div class="metric-ring-grid">
-          <div
-            v-for="row in deliveryChannelRows"
-            :key="row.label"
-            class="metric-ring-card"
-          >
+          <div class="metric-status-legend">
             <div
-              class="metric-ring"
-              :class="`metric-ring--${row.tone}`"
-              :style="{ '--metric-percent': `${row.percent}%` }"
+              v-for="row in statusRows"
+              :key="row.label"
+              class="metric-status-legend-row"
             >
-              <strong>{{ row.count }}</strong>
+              <span
+                class="metric-status-accent"
+                :class="`metric-status-accent--${row.tone}`"
+              />
+              <strong>{{ formatStatusLabel(row.label) }}</strong>
+              <em>{{ row.count }}</em>
+              <small>{{ row.percent }}%</small>
             </div>
-            <span>{{ row.label }}</span>
-            <small>{{ row.percent }}%</small>
           </div>
         </div>
       </article>
 
-      <article class="glass-panel metric-chart-panel metric-chart-panel--wide">
+      <article class="glass-panel metric-chart-panel metric-chart-panel--wide metric-delivery-panel">
         <div class="section-heading">
-          <h2>Delivery failures</h2>
-          <AppStatusPill :label="String(failedDeliveryIncidents.length)" :tone="deliveryFailures > 0 ? 'danger' : 'success'" />
-        </div>
-
-        <div v-if="failedDeliveryIncidents.length === 0" class="empty-state-row metric-empty-row">
-          No failed delivery records in the selected metric scope.
-        </div>
-        <div v-else class="metric-failure-list">
-          <div
-            v-for="incident in failedDeliveryIncidents"
-            :key="incident.id"
-            class="metric-failure-row"
-          >
-            <NuxtLink :to="`/incidents/${incident.id}`">
-              {{ incident.title }}
-            </NuxtLink>
-            <AppStatusPill :label="deliveryStatus(incident)" :tone="statusTone(deliveryStatus(incident))" />
-            <span>{{ deliveryError(incident) }}</span>
+          <div class="section-title-block">
+            <h2>Delivery performance</h2>
+            <p>Track delivery state, Slack notifications, ticket creation, and failed delivery records.</p>
           </div>
         </div>
+
+        <div class="metric-delivery-layout">
+          <section class="metric-delivery-status">
+            <h3>Delivery status</h3>
+            <div class="metric-bar-list">
+              <div v-for="row in deliveryRows" :key="row.label" class="metric-bar-row">
+                <div class="metric-bar-meta">
+                  <span>{{ formatStatusLabel(row.label) }}</span>
+                  <strong>{{ row.count }}</strong>
+                </div>
+                <div class="metric-bar-track">
+                  <span
+                    class="metric-bar-fill"
+                    :class="`metric-bar-fill--${row.tone}`"
+                    :style="{ width: `${row.percent}%` }"
+                  />
+                </div>
+                <small>{{ row.percent }}%</small>
+              </div>
+            </div>
+          </section>
+
+          <section class="metric-delivery-channels">
+            <h3>Channels</h3>
+            <div class="metric-channel-grid">
+              <div
+                v-for="row in deliveryChannelRows"
+                :key="row.label"
+                class="metric-channel-card"
+                :class="`metric-channel-card--${row.tone}`"
+              >
+                <span>{{ row.label }}</span>
+                <strong>{{ row.count }}</strong>
+              </div>
+            </div>
+          </section>
+
+        </div>
+
+        <section class="metric-delivery-failures">
+          <div class="metric-delivery-failures-heading">
+            <h3>Delivery failures</h3>
+            <AppStatusPill :label="String(failedDeliveryIncidents.length)" :tone="deliveryFailures > 0 ? 'danger' : 'success'" />
+          </div>
+
+          <div v-if="failedDeliveryIncidents.length === 0" class="empty-state-row metric-empty-row">
+            No failed delivery records in the selected metric scope.
+          </div>
+          <div v-else class="metric-failure-list">
+            <div
+              v-for="incident in failedDeliveryIncidents"
+              :key="incident.id"
+              class="metric-failure-row"
+            >
+              <NuxtLink :to="`/incidents/${incident.id}`">
+                {{ incident.title }}
+              </NuxtLink>
+              <AppStatusPill
+                :label="formatStatusLabel(deliveryStatus(incident))"
+                :tone="statusTone(deliveryStatus(incident))"
+              />
+              <span>{{ deliveryError(incident) }}</span>
+            </div>
+          </div>
+        </section>
       </article>
     </div>
   </section>

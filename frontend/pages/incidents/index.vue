@@ -3,39 +3,94 @@ import { computed, onMounted, ref } from 'vue'
 import type { IncidentResponse } from '~/types/api'
 
 type StatusTone = 'neutral' | 'success' | 'warning' | 'danger'
+type IncidentStateFilter = 'open' | 'resolved' | 'all'
 
 const backend = useBackendApi()
 const incidentsState = useClientAsyncState<IncidentResponse[]>()
 
+const stateFilter = ref<IncidentStateFilter>('open')
 const statusFilter = ref('all')
 const severityFilter = ref('all')
 const serviceFilter = ref('all')
-const environmentFilter = ref('all')
 const deliveryFilter = ref('all')
+const resolvingIncidentIds = ref<Set<string>>(new Set())
+const incidentActionError = ref<string | null>(null)
 
 const incidents = computed(() => incidentsState.data.value ?? [])
+const stateScopedIncidents = computed(() =>
+  incidents.value.filter((incident) => matchesStateFilter(stateFilter.value, incident))
+)
 
 const filteredIncidents = computed(() =>
-  incidents.value.filter((incident) => {
-    return (
-      matchesFilter(statusFilter.value, incident.status) &&
-      matchesFilter(severityFilter.value, incident.severity) &&
-      matchesFilter(serviceFilter.value, incident.service_name) &&
-      matchesFilter(environmentFilter.value, incident.environment) &&
-      matchesFilter(deliveryFilter.value, deliveryStatus(incident))
-    )
-  })
+  stateScopedIncidents.value
+    .filter((incident) => {
+      return (
+        matchesFilter(statusFilter.value, incident.status) &&
+        matchesFilter(severityFilter.value, incident.severity) &&
+        matchesFilter(serviceFilter.value, incident.service_name) &&
+        matchesFilter(deliveryFilter.value, deliveryStatus(incident))
+      )
+    })
+    .sort((left, right) => {
+      const attentionDelta = Number(incidentNeedsAttention(right)) - Number(incidentNeedsAttention(left))
+      if (attentionDelta !== 0) {
+        return attentionDelta
+      }
+      return incidentTimestamp(right) - incidentTimestamp(left)
+    })
 )
 
-const statusOptions = computed(() => uniqueOptions(incidents.value.map((incident) => incident.status)))
-const severityOptions = computed(() => uniqueOptions(incidents.value.map((incident) => incident.severity)))
-const serviceOptions = computed(() => uniqueOptions(incidents.value.map((incident) => incident.service_name)))
-const environmentOptions = computed(() =>
-  uniqueOptions(incidents.value.map((incident) => incident.environment))
-)
+const statusOptions = computed(() => uniqueOptions(stateScopedIncidents.value.map((incident) => incident.status)))
+const severityOptions = computed(() => uniqueOptions(stateScopedIncidents.value.map((incident) => incident.severity)))
+const serviceOptions = computed(() => uniqueOptions(stateScopedIncidents.value.map((incident) => incident.service_name)))
 const deliveryOptions = computed(() =>
-  uniqueOptions(incidents.value.map((incident) => deliveryStatus(incident)))
+  uniqueOptions(stateScopedIncidents.value.map((incident) => deliveryStatus(incident)))
 )
+
+const totalIncidentCount = computed(() => stateScopedIncidents.value.length)
+const needsAttentionCount = computed(
+  () => stateScopedIncidents.value.filter((incident) => incidentNeedsAttention(incident)).length
+)
+const analysisCompleteCount = computed(
+  () => stateScopedIncidents.value.filter((incident) => analysisComplete(incident)).length
+)
+const deliveredIncidentCount = computed(
+  () => stateScopedIncidents.value.filter((incident) => deliveryStatus(incident) === 'sent').length
+)
+
+const summaryCards = computed(() => [
+  {
+    label: stateFilter.value === 'resolved'
+      ? 'Resolved incidents'
+      : stateFilter.value === 'all'
+        ? 'Total incidents'
+        : 'Open incidents',
+    value: String(totalIncidentCount.value),
+    note: stateFilter.value === 'all'
+      ? 'Detected incidents in history'
+      : 'Current incident state',
+    tone: 'neutral' as StatusTone
+  },
+  {
+    label: 'Needs attention',
+    value: String(needsAttentionCount.value),
+    note: 'Failed, in progress, or not delivered',
+    tone: needsAttentionCount.value > 0 ? 'warning' as StatusTone : 'success' as StatusTone
+  },
+  {
+    label: 'Analysis complete',
+    value: String(analysisCompleteCount.value),
+    note: 'Ready for delivery or review',
+    tone: analysisCompleteCount.value > 0 ? 'success' as StatusTone : 'neutral' as StatusTone
+  },
+  {
+    label: 'Delivered',
+    value: String(deliveredIncidentCount.value),
+    note: 'Slack or ticket delivery sent',
+    tone: deliveredIncidentCount.value > 0 ? 'success' as StatusTone : 'neutral' as StatusTone
+  }
+])
+
 const incidentQueueStateItems = computed(() => [
   {
     label: 'Queued',
@@ -43,7 +98,7 @@ const incidentQueueStateItems = computed(() => [
     tone: filteredIncidents.value.some((incident) => incident.status === 'queued') ? 'warning' : 'neutral'
   },
   {
-    label: 'Running',
+    label: 'Analyzing',
     value: String(
       filteredIncidents.value.filter((incident) => incident.status === 'analyzing').length
     ),
@@ -55,7 +110,7 @@ const incidentQueueStateItems = computed(() => [
     tone: filteredIncidents.value.some((incident) => incident.status === 'failed') ? 'danger' : 'neutral'
   },
   {
-    label: 'Completed',
+    label: 'Analysis complete',
     value: String(
       filteredIncidents.value.filter((incident) =>
         ['analysis_completed', 'notified', 'completed'].includes(incident.status)
@@ -69,32 +124,50 @@ const incidentQueueStateItems = computed(() => [
   }
 ])
 
-const pageTone = computed<StatusTone>(() => {
-  if (incidentsState.isError.value) {
-    return 'danger'
-  }
-  if (incidentsState.isPending.value) {
-    return 'warning'
-  }
-  return incidents.value.length > 0 ? 'success' : 'neutral'
-})
-
-const pageStatusLabel = computed(() => {
-  if (incidentsState.isPending.value) {
-    return 'Loading incidents'
-  }
-  if (incidentsState.isError.value) {
-    return 'Incident API unavailable'
-  }
-  return `${filteredIncidents.value.length} of ${incidents.value.length} incidents`
-})
-
 async function refreshIncidents() {
   await incidentsState.execute(() => backend.listIncidents())
 }
 
+async function resolveIncidentRow(incident: IncidentResponse) {
+  if (incident.resolved_at || resolvingIncidentIds.value.has(incident.id)) {
+    return
+  }
+
+  incidentActionError.value = null
+  resolvingIncidentIds.value = new Set([...resolvingIncidentIds.value, incident.id])
+
+  try {
+    const resolved = await backend.resolveIncident(incident.id)
+    incidentsState.data.value = incidents.value.map((item) =>
+      item.id === resolved.id ? resolved : item
+    )
+  } catch (error) {
+    incidentActionError.value = normalizeClientError(error).message
+  } finally {
+    const nextResolvingIds = new Set(resolvingIncidentIds.value)
+    nextResolvingIds.delete(incident.id)
+    resolvingIncidentIds.value = nextResolvingIds
+  }
+}
+
 function matchesFilter(filter: string, value?: string | null): boolean {
   return filter === 'all' || value === filter
+}
+
+function matchesStateFilter(filter: IncidentStateFilter, incident: IncidentResponse): boolean {
+  if (filter === 'all') {
+    return true
+  }
+  const resolved = isIncidentResolved(incident)
+  return filter === 'resolved' ? resolved : !resolved
+}
+
+function isIncidentResolved(incident: IncidentResponse): boolean {
+  return Boolean(incident.resolved_at)
+}
+
+function isResolvingIncident(incidentId: string): boolean {
+  return resolvingIncidentIds.value.has(incidentId)
 }
 
 function uniqueOptions(values: Array<string | null | undefined>): string[] {
@@ -107,6 +180,37 @@ function deliveryStatus(incident: IncidentResponse): string {
 
 function deliveryLink(incident: IncidentResponse, type: 'slack' | 'ticket'): string | null {
   return incident.delivery_state?.[type]?.external_url ?? null
+}
+
+function hasDeliveryLinks(incident: IncidentResponse): boolean {
+  return Boolean(deliveryLink(incident, 'slack') || deliveryLink(incident, 'ticket'))
+}
+
+function analysisComplete(incident: IncidentResponse): boolean {
+  return ['analysis_completed', 'notified', 'completed'].includes(incident.status)
+}
+
+function deliveryFailed(incident: IncidentResponse): boolean {
+  return (
+    deliveryStatus(incident) === 'failed' ||
+    incident.delivery_state?.slack?.status === 'failed' ||
+    incident.delivery_state?.ticket?.status === 'failed'
+  )
+}
+
+function incidentNeedsAttention(incident: IncidentResponse): boolean {
+  if (isIncidentResolved(incident)) {
+    return false
+  }
+  return (
+    ['queued', 'analyzing', 'failed'].includes(incident.status) ||
+    deliveryFailed(incident) ||
+    (analysisComplete(incident) && deliveryStatus(incident) !== 'sent')
+  )
+}
+
+function incidentTimestamp(incident: IncidentResponse): number {
+  return new Date(incident.last_seen_at ?? incident.updated_at ?? incident.created_at).getTime()
 }
 
 function statusTone(status?: string | null): StatusTone {
@@ -135,6 +239,34 @@ function severityTone(severity?: string | null): StatusTone {
   return 'neutral'
 }
 
+function formatStatusLabel(value?: string | null): string {
+  if (!value) {
+    return 'Not started'
+  }
+  const labels: Record<string, string> = {
+    analysis_completed: 'Analysis complete',
+    analyzing: 'Analyzing',
+    cancelled: 'Cancelled',
+    completed: 'Completed',
+    failed: 'Failed',
+    new: 'New',
+    notified: 'Notified',
+    queued: 'Queued',
+    running: 'Running',
+    sent: 'Sent',
+    skipped: 'Skipped',
+    not_started: 'Not delivered'
+  }
+  return labels[value] ?? value.replaceAll('_', ' ')
+}
+
+function formatSeverityLabel(value?: string | null): string {
+  if (!value) {
+    return 'Unknown'
+  }
+  return value.charAt(0).toUpperCase() + value.slice(1)
+}
+
 function formatDateTime(value?: string | null): string {
   if (!value) {
     return '-'
@@ -156,11 +288,12 @@ onMounted(() => {
   <section class="page-surface">
     <header class="page-header">
       <div>
-        <p class="eyebrow">Incidents</p>
-        <h1>Incident queue</h1>
+        <h1>Incident Queue</h1>
+        <p class="page-intro">
+          Review detected incidents, analysis status, and delivery progress.
+        </p>
       </div>
       <div class="page-actions">
-        <AppStatusPill :label="pageStatusLabel" :tone="pageTone" />
         <button
           class="button-secondary"
           type="button"
@@ -178,45 +311,50 @@ onMounted(() => {
     </div>
 
     <div class="dashboard-grid dashboard-grid--four">
-      <article class="data-card">
-        <p class="metric-label">Detected</p>
-        <p class="metric-value">{{ incidents.length }}</p>
-        <p class="metric-note">Total incidents</p>
-      </article>
-      <article class="data-card">
-        <p class="metric-label">Visible</p>
-        <p class="metric-value">{{ filteredIncidents.length }}</p>
-        <p class="metric-note">After filters</p>
-      </article>
-      <article class="data-card">
-        <p class="metric-label">Notifications</p>
-        <p class="metric-value">
-          {{ incidents.filter((incident) => incident.delivery_state?.slack?.status === 'sent').length }}
-        </p>
-        <p class="metric-note">Slack sent</p>
-      </article>
-      <article class="data-card">
-        <p class="metric-label">Tickets</p>
-        <p class="metric-value">
-          {{ incidents.filter((incident) => incident.delivery_state?.ticket?.status === 'sent').length }}
-        </p>
-        <p class="metric-note">Ticket sent</p>
+      <article
+        v-for="card in summaryCards"
+        :key="card.label"
+        class="data-card incident-summary-card"
+        :class="`incident-summary-card--${card.tone}`"
+      >
+        <div class="incident-summary-card-heading">
+          <p class="metric-label">{{ card.label }}</p>
+          <span class="state-dot" :class="`state-dot--${card.tone}`" />
+        </div>
+        <p class="metric-value">{{ card.value }}</p>
+        <p class="metric-note">{{ card.note }}</p>
       </article>
     </div>
 
     <div class="glass-panel">
       <div class="section-heading">
-        <h2>Incident list</h2>
-        <AppStatusPill label="Client-side filters" tone="neutral" />
+        <div class="section-title-block">
+          <h2>Incident list</h2>
+          <p>Filter incidents by state, service, severity, status, and delivery outcome.</p>
+        </div>
+        <AppStatusPill :label="`${filteredIncidents.length} shown`" tone="neutral" />
+      </div>
+
+      <div v-if="incidentActionError" class="alert-panel alert-panel--danger">
+        <strong>Incident action failed</strong>
+        <span>{{ incidentActionError }}</span>
       </div>
 
       <div class="incident-filter-bar" aria-label="Incident filters">
+        <label class="form-field">
+          <span>State</span>
+          <select v-model="stateFilter">
+            <option value="open">Open</option>
+            <option value="resolved">Resolved</option>
+            <option value="all">All</option>
+          </select>
+        </label>
         <label class="form-field">
           <span>Status</span>
           <select v-model="statusFilter">
             <option value="all">All statuses</option>
             <option v-for="option in statusOptions" :key="option" :value="option">
-              {{ option }}
+              {{ formatStatusLabel(option) }}
             </option>
           </select>
         </label>
@@ -225,7 +363,7 @@ onMounted(() => {
           <select v-model="severityFilter">
             <option value="all">All severities</option>
             <option v-for="option in severityOptions" :key="option" :value="option">
-              {{ option }}
+              {{ formatSeverityLabel(option) }}
             </option>
           </select>
         </label>
@@ -239,50 +377,46 @@ onMounted(() => {
           </select>
         </label>
         <label class="form-field">
-          <span>Environment</span>
-          <select v-model="environmentFilter">
-            <option value="all">All environments</option>
-            <option v-for="option in environmentOptions" :key="option" :value="option">
-              {{ option }}
-            </option>
-          </select>
-        </label>
-        <label class="form-field">
           <span>Delivery</span>
           <select v-model="deliveryFilter">
             <option value="all">All delivery states</option>
             <option v-for="option in deliveryOptions" :key="option" :value="option">
-              {{ option }}
+              {{ formatStatusLabel(option) }}
             </option>
           </select>
         </label>
       </div>
 
-      <div class="workflow-state-strip workflow-state-strip--compact">
-        <div
-          v-for="item in incidentQueueStateItems"
-          :key="item.label"
-          class="workflow-state-card"
-        >
-          <span class="state-dot" :class="`state-dot--${item.tone}`" />
-          <div>
-            <span>{{ item.label }}</span>
-            <strong>{{ item.value }}</strong>
+      <section class="incident-analysis-summary">
+        <div class="incident-analysis-summary-header">
+          <span>Analysis status</span>
+        </div>
+        <div class="workflow-state-strip workflow-state-strip--compact">
+          <div
+            v-for="item in incidentQueueStateItems"
+            :key="item.label"
+            class="workflow-state-card"
+          >
+            <span class="state-dot" :class="`state-dot--${item.tone}`" />
+            <div>
+              <span>{{ item.label }}</span>
+              <strong>{{ item.value }}</strong>
+            </div>
           </div>
         </div>
-      </div>
+      </section>
 
       <div class="incident-table-shell" role="table" aria-label="Incident list">
         <div class="incident-table-row incident-table-row--head" role="row">
           <span role="columnheader">Incident</span>
           <span role="columnheader">Service</span>
-          <span role="columnheader">Environment</span>
           <span role="columnheader">Severity</span>
           <span role="columnheader">Status</span>
-          <span role="columnheader">Count</span>
+          <span role="columnheader">Occurrences</span>
           <span role="columnheader">Delivery</span>
           <span role="columnheader">Links</span>
           <span role="columnheader">Last seen</span>
+          <span role="columnheader">Actions</span>
         </div>
 
         <div v-if="incidentsState.isPending.value" class="empty-state-row">
@@ -305,20 +439,18 @@ onMounted(() => {
               <NuxtLink :to="`/incidents/${incident.id}`">
                 {{ incident.title }}
               </NuxtLink>
-              <small>{{ incident.summary ?? incident.id }}</small>
             </span>
             <span role="cell">{{ incident.service_name }}</span>
-            <span role="cell">{{ incident.environment }}</span>
             <span role="cell">
-              <AppStatusPill :label="incident.severity" :tone="severityTone(incident.severity)" />
+              <AppStatusPill :label="formatSeverityLabel(incident.severity)" :tone="severityTone(incident.severity)" />
             </span>
             <span role="cell">
-              <AppStatusPill :label="incident.status" :tone="statusTone(incident.status)" />
+              <AppStatusPill :label="formatStatusLabel(incident.status)" :tone="statusTone(incident.status)" />
             </span>
             <span role="cell">{{ incident.occurrence_count }}</span>
             <span role="cell">
               <AppStatusPill
-                :label="deliveryStatus(incident)"
+                :label="formatStatusLabel(deliveryStatus(incident))"
                 :tone="statusTone(deliveryStatus(incident))"
               />
             </span>
@@ -330,8 +462,11 @@ onMounted(() => {
                 rel="noreferrer"
               >
                 Slack
+                <svg class="external-link-icon" viewBox="0 0 16 16" aria-hidden="true">
+                  <path d="M10 2h4v4h-1.4V4.4L7.2 9.8l-1-1 5.4-5.4H10V2Z" />
+                  <path d="M3.5 3.5h4V5h-3v6.5H11v-3h1.5v4.5h-9.5V3.5Z" />
+                </svg>
               </a>
-              <span v-else>Slack</span>
               <a
                 v-if="deliveryLink(incident, 'ticket')"
                 :href="deliveryLink(incident, 'ticket') ?? undefined"
@@ -339,10 +474,28 @@ onMounted(() => {
                 rel="noreferrer"
               >
                 Ticket
+                <svg class="external-link-icon" viewBox="0 0 16 16" aria-hidden="true">
+                  <path d="M10 2h4v4h-1.4V4.4L7.2 9.8l-1-1 5.4-5.4H10V2Z" />
+                  <path d="M3.5 3.5h4V5h-3v6.5H11v-3h1.5v4.5h-9.5V3.5Z" />
+                </svg>
               </a>
-              <span v-else>Ticket</span>
+              <span v-if="!hasDeliveryLinks(incident)">No links</span>
             </span>
             <span role="cell">{{ formatDateTime(incident.last_seen_at) }}</span>
+            <span class="incident-action-cell" role="cell">
+              <button
+                class="icon-action incident-resolve-button"
+                type="button"
+                :disabled="isIncidentResolved(incident) || isResolvingIncident(incident.id)"
+                :title="isIncidentResolved(incident) ? 'Resolved' : 'Resolve incident'"
+                :aria-label="isIncidentResolved(incident) ? 'Incident resolved' : `Resolve ${incident.title}`"
+                @click="resolveIncidentRow(incident)"
+              >
+                <svg class="incident-resolve-icon" viewBox="0 0 16 16" aria-hidden="true">
+                  <path d="M6.4 11.3 2.9 7.8l1-1 2.5 2.5 5.7-5.7 1 1-6.7 6.7Z" />
+                </svg>
+              </button>
+            </span>
           </div>
         </template>
       </div>

@@ -41,11 +41,14 @@ def build_setup_status(db: Session, settings: Settings) -> SetupStatusResponse:
         latest_repository_snapshot.local_path if latest_repository_snapshot else None
     )
     backend_ready = runtime.queue_configured and runtime.storage_configured
-    detection_ready = backend_ready and loki_configured
+    detection_ready = (
+        backend_ready and loki_configured and runtime.loki_credentials_configured
+    )
     analysis_ready = (
         backend_ready
         and repository_configured
         and repository_synced
+        and snapshot_files_available
         and runtime.agent_configured
     )
     delivery_ready = runtime.slack_configured and runtime.ticket_configured
@@ -85,10 +88,11 @@ def build_setup_status(db: Session, settings: Settings) -> SetupStatusResponse:
             full_workflow_ready=detection_ready and analysis_ready and delivery_ready,
         ),
         worker_automation=SetupWorkerAutomationStatus(
-            execution_mode="terminal_driven",
+            execution_mode=settings.worker_mode,
             ui_controls_workers=False,
             required_workers=[
                 "repo_sync_worker",
+                "loki_detection_worker",
                 "incident_analysis_worker",
                 "incident_delivery_worker",
             ],

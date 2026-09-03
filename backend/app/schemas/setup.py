@@ -79,7 +79,7 @@ class SetupReadinessStatus(OrmModel):
 
 
 class SetupWorkerAutomationStatus(OrmModel):
-    execution_mode: Literal["terminal_driven"]
+    execution_mode: Literal["terminal_driven", "cloud"]
     ui_controls_workers: bool
     required_workers: list[str]
     automated_loki_detection_supported: bool

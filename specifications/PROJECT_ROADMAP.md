@@ -37,15 +37,15 @@ Nuxt/Vue TypeScript static dashboard on Cloudflare Pages
 
 ## Current Project Status
 
-Phase 1, Phase 2, Phase 3, Phase 4, Phase 5, Phase 6, and Phase 7 are complete.
+Phase 1, Phase 2, Phase 3, Phase 4, Phase 5, Phase 6, Phase 7, and Phase 8 are complete.
 
 The project has a controlled demo application at `demo_order_service/`. The demo app can emit normal logs and intentionally injected error messages. These logs are already shipped through Grafana Alloy to Grafana Cloud Loki, which gives the project a stable and repeatable incident signal for development and testing.
 
 The project also now has a backend control plane under `ai-ops-incident-automation-app/backend/`. The backend runs locally with FastAPI, uses SQLite for persistence, creates required runtime directories, defines the core database models, exposes connection/job/incident/delivery APIs, includes queue adapters with typed message contracts, syncs repositories into local snapshots, safely inspects repository snapshots, queries Grafana Cloud Loki, detects incidents from Loki logs, stores raw log evidence, deduplicates incidents by fingerprint, queues analysis jobs for new incidents, processes those jobs through a local PydanticAI agent runtime, and delivers completed analysis output through retry-safe Slack and ticket flows.
 
-The completed Phase 6-7 milestone added fake/test delivery adapters, real development Slack delivery, GitHub Issues ticket creation, durable delivery records, idempotency, worker/API delivery entry points, and dashboard-ready delivery state on incident responses. The backend has been manually validated against a real development Slack channel and a real GitHub issue target.
+The completed Phase 6-8 milestone added fake/test delivery adapters, real development Slack delivery, GitHub Issues ticket creation, durable delivery records, idempotency, worker/API delivery entry points, dashboard-ready delivery state on incident responses, and a polished Nuxt/Vue TypeScript desktop dashboard for local workflow testing. The system has been manually validated against a real development Slack channel and a real GitHub issue target.
 
-The next priority is Phase 8: build the Nuxt/Vue TypeScript desktop dashboard against the now-complete local backend APIs and delivery integrations. A dedicated authentication, tenancy, and UI-driven integration authorization phase will follow Phase 8 before the backend is deployed remotely.
+The next priority is Phase 9: add authentication, tenancy, and backend-owned UI-driven integration authorization before the backend is deployed remotely.
 
 Local development should continue proving the full behavior using:
 
@@ -563,6 +563,8 @@ Phase 7 connected the Phase 6 delivery foundation to real development integratio
 
 ## Phase 8: Nuxt Desktop Dashboard And Local UI-Driven Testing
 
+**Status: Complete**
+
 Build the Vue TypeScript + Nuxt desktop web dashboard after the backend workflow works through direct API calls and real development integrations. The Nuxt app should run locally during development and call the local FastAPI backend API.
 
 The frontend should be a client-side/static dashboard, not an SSR product site. The production target is a Nuxt static build hosted on Cloudflare Pages, with the backend base URL configured through environment/runtime configuration.
@@ -578,8 +580,7 @@ Phase 8 should make the UI look and behave like the final operational dashboard 
   - local: `http://127.0.0.1:{backend_port}`
   - production: API Gateway URL or custom API domain
 - Add backend CORS support for local Nuxt development origins.
-- Add a clean runtime profile/status configuration so the dashboard can show:
-  - runtime profile, such as `local-dev`
+- Add a clean runtime status configuration so the dashboard can show:
   - queue mode, such as local queue simulation now and SQS later
   - agent runtime, such as local runtime now and AgentCore later
   - storage mode, such as local filesystem now and cloud storage later
@@ -644,6 +645,25 @@ Automatic repository sync on new commits is intentionally deferred. Phase 8 only
 ### Expected Outcome
 
 The full local workflow can be configured, triggered, monitored, and reviewed from a desktop Nuxt dashboard running in a browser. The UI should be production-shaped, while the runtime remains local and worker-driven.
+
+### Completed Outcome
+
+Phase 8 produced a Nuxt 3 + Vue + TypeScript desktop dashboard under `ai-ops-incident-automation-app/frontend/` that can drive and observe the local incident automation workflow through the FastAPI backend.
+
+The completed dashboard includes:
+
+- A production-oriented app shell with simplified navigation, page headers, global `System live` and `Workflow ready` status, refresh controls, and isolated Runtime Diagnostics access through Development Mode.
+- Overview screen with readiness, incident health, delivery health, recent open incidents, and a recommended next action.
+- Setup & Readiness screen with staged readiness cards, setup progress, GitHub repository connection creation, Loki-compatible log connection creation, frontend validation, and backend-owned live validation for GitHub and Loki inputs.
+- Code Repository screen with repository/snapshot status, GitHub repository and commit links, user-triggered re-sync, and a simplified sync progress timeline.
+- Log Incident Detection screen with bounded Loki detection controls, simplified scan types, current log query display, advanced query editing, and clear detection results.
+- Incident Queue screen with open/resolved state filtering, resolution action, simplified incident table, delivery links, analysis status, and production-oriented summary cards.
+- Incident Detail screen with normalized severity/status labels, analysis summary/root cause/evidence/actions, formatted Slack and ticket previews, compact delivery state, external delivery links, and aligned manual retry/delivery controls.
+- Metrics Dashboard with state-aware metric filtering, normalized severity/status values, severity and status charts, delivery performance summary, and removal of inconsistent environment filtering.
+- Runtime Diagnostics screen for development-only backend health, readiness, runtime modes, connection records, latest job metadata, worker roles, and worker mode.
+- Shared frontend API client/types, loading/error/empty states, typed request/response handling, and responsive desktop-first styling.
+
+Phase 8 also added support for resolving incidents, normalizing severity/status display values, removing the unused runtime label, and exposing worker mode through backend configuration.
 
 ## Phase 9: Authentication, Tenancy, And UI-Driven Authorization
 
@@ -855,7 +875,7 @@ The local system is considered ready for AWS deployment only when these pass:
 - Fake/test Slack and ticket adapters receive correct payloads.
 - Real development Slack and ticket integrations can be exercised locally without duplicate deliveries.
 - Dashboard APIs show complete incident state.
-- Backend exposes the active runtime profile/modes clearly enough for the dashboard.
+- Backend exposes the active runtime modes clearly enough for the dashboard.
 - FastAPI CORS allows the local Nuxt development origin.
 - Nuxt desktop dashboard can drive the local workflow from a browser.
 - Terminal-driven local workers can process the queued sync, analysis, and delivery work while the dashboard shows state transitions.

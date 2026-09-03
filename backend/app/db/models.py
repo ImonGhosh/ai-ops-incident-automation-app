@@ -170,6 +170,10 @@ class Incident(TimestampMixin, Base):
     )
     occurrence_count: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
     summary: Mapped[str | None] = mapped_column(Text, nullable=True)
+    resolved_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
 
     repository_connection: Mapped[RepositoryConnection | None] = relationship()
     log_source_connection: Mapped[LogSourceConnection | None] = relationship()

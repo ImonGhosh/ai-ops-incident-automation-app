@@ -1,10 +1,11 @@
 from datetime import datetime
 
-from pydantic import Field
+from pydantic import Field, field_validator
 
 from app.agents.models import IncidentAnalysisOutput
 from app.schemas.common import OrmModel
 from app.schemas.deliveries import IncidentDeliveryStateResponse
+from app.schemas.severity import normalize_incident_severity
 
 
 class ManualIncidentTriggerRequest(OrmModel):
@@ -15,6 +16,11 @@ class ManualIncidentTriggerRequest(OrmModel):
     repository_connection_id: str | None = Field(default=None, max_length=36)
     log_connection_id: str | None = Field(default=None, max_length=36)
     summary: str | None = None
+
+    @field_validator("severity")
+    @classmethod
+    def normalize_severity(cls, value: str) -> str:
+        return normalize_incident_severity(value)
 
 
 class IncidentResponse(OrmModel):
@@ -32,6 +38,7 @@ class IncidentResponse(OrmModel):
     occurrence_count: int
     summary: str | None = None
     delivery_state: IncidentDeliveryStateResponse | None = None
+    resolved_at: datetime | None = None
     created_at: datetime
     updated_at: datetime
 

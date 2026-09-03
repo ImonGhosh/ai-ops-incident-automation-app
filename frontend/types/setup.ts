@@ -75,7 +75,7 @@ export type SetupReadinessStatus = {
 }
 
 export type SetupWorkerAutomationStatus = {
-  execution_mode: 'terminal_driven'
+  execution_mode: 'terminal_driven' | 'cloud'
   ui_controls_workers: boolean
   required_workers: string[]
   automated_loki_detection_supported: boolean

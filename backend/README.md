@@ -79,7 +79,6 @@ Default local values:
 ```text
 APP_NAME=ai-ops-incident-backend
 APP_ENV=local
-RUNTIME_PROFILE=local-dev
 QUEUE_MODE=local
 AGENT_RUNTIME=local
 STORAGE_MODE=local
@@ -126,7 +125,7 @@ The `.env` file is ignored and should not be committed.
 
 `LOKI_USERNAME` and `LOKI_TOKEN` are used for Grafana Cloud Loki query access. They should be copied from the same Grafana Cloud Loki credentials used by the demo service Alloy setup, but stored in the backend `.env` separately. Do not read credentials directly from `demo_order_service/observability/alloy/.env` in backend code.
 
-`RUNTIME_PROFILE`, `QUEUE_MODE`, `AGENT_RUNTIME`, and `STORAGE_MODE` describe the active backend runtime. For Phase 8 local dashboard work, use `RUNTIME_PROFILE=local-dev`, `QUEUE_MODE=local`, `AGENT_RUNTIME=local`, and `STORAGE_MODE=local`. Set `QUEUE_MODE=sqs` only when testing real AWS SQS or LocalStack delivery. `GET /api/v1/runtime/status` exposes this runtime state for the dashboard, and `GET /api/v1/setup/status` combines it with connection, sync, and delivery readiness without returning raw secrets.
+`QUEUE_MODE`, `AGENT_RUNTIME`, and `STORAGE_MODE` describe the active backend runtime. For local dashboard work, use `QUEUE_MODE=local`, `AGENT_RUNTIME=local`, and `STORAGE_MODE=local`. Set `QUEUE_MODE=sqs` only when testing real AWS SQS or LocalStack delivery. `GET /api/v1/runtime/status` exposes this runtime state for the dashboard, and `GET /api/v1/setup/status` combines it with connection, sync, and delivery readiness without returning raw secrets.
 
 `AGENT_MODEL_PROVIDER`, `AGENT_MODEL_NAME`, and `AGENT_MODEL_API_KEY` configure the Phase 5 local PydanticAI runtime. The default provider and model are placeholders for local development and can be changed without code changes. `AGENT_MAX_LOG_RECORDS`, `AGENT_MAX_TOOL_CALLS`, `AGENT_MAX_SEARCH_RESULTS`, and `AGENT_MAX_FILE_READ_BYTES` bound the amount of incident evidence and repository context available to each analysis run. `AGENT_MODEL_MAX_RETRIES`, `AGENT_MODEL_RETRY_BASE_SECONDS`, and `AGENT_MODEL_RETRY_MAX_SECONDS` control Tenacity retry and exponential backoff for transient model-provider failures.
 

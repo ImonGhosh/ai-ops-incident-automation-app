@@ -9,7 +9,6 @@ def test_runtime_status_reports_default_local_modes():
     assert status.app_version == "0.1.0"
     assert status.environment == "local"
     assert status.api_version == "v1"
-    assert status.runtime_profile == "local-dev"
     assert status.queue_mode == "local"
     assert status.queue_configured is True
     assert status.agent_runtime == "local"
@@ -32,7 +31,6 @@ def test_runtime_status_reports_configured_real_modes_without_secrets():
             "APP_ENV": "dev",
             "APP_VERSION": "1.2.3",
             "API_VERSION": "v9",
-            "RUNTIME_PROFILE": "aws-dev",
             "QUEUE_MODE": "sqs",
             "SQS_QUEUE_URL": "https://sqs.example.com/queue",
             "AGENT_RUNTIME": "local",
@@ -58,7 +56,6 @@ def test_runtime_status_reports_configured_real_modes_without_secrets():
     assert status.environment == "dev"
     assert status.app_version == "1.2.3"
     assert status.api_version == "v9"
-    assert status.runtime_profile == "aws-dev"
     assert status.queue_mode == "sqs"
     assert status.queue_configured is True
     assert status.agent_configured is True

@@ -24,6 +24,7 @@ def init_db() -> None:
     Base.metadata.create_all(bind=engine)
     ensure_sqlite_agent_runs_tool_calls_column()
     ensure_sqlite_delivery_records_columns()
+    ensure_sqlite_incidents_resolved_at_column()
 
 
 def ensure_sqlite_agent_runs_tool_calls_column() -> None:
@@ -85,3 +86,22 @@ def ensure_sqlite_delivery_records_columns() -> None:
                 "ON delivery_records (idempotency_key)"
             )
         )
+
+
+def ensure_sqlite_incidents_resolved_at_column() -> None:
+    if engine.dialect.name != "sqlite":
+        return
+
+    inspector = inspect(engine)
+    if "incidents" not in inspector.get_table_names():
+        return
+
+    column_names = {
+        column["name"]
+        for column in inspector.get_columns("incidents")
+    }
+    if "resolved_at" in column_names:
+        return
+
+    with engine.begin() as connection:
+        connection.execute(text("ALTER TABLE incidents ADD COLUMN resolved_at DATETIME"))

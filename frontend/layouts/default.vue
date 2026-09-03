@@ -3,25 +3,58 @@ const route = useRoute()
 const { isDevelopmentModeEnabled, toggleDevelopmentMode } = useDevelopmentMode()
 
 const primaryNavItems = [
-  { to: '/', label: 'Overview' },
-  { to: '/setup', label: 'Setup & Readiness' },
-  { to: '/repository', label: 'Code Repository' },
-  { to: '/detection', label: 'Log Incident Detection' },
-  { to: '/incidents', label: 'Incident Queue' },
-  { to: '/metrics', label: 'Metrics Dashboard' }
+  {
+    to: '/',
+    label: 'Overview',
+    description: 'Readiness, incidents, and delivery health'
+  },
+  {
+    to: '/setup',
+    label: 'Setup & Readiness',
+    description: 'Connections and workflow prerequisites'
+  },
+  {
+    to: '/repository',
+    label: 'Code Repository',
+    description: 'Repository sync and snapshot state'
+  },
+  {
+    to: '/detection',
+    label: 'Log Incident Detection',
+    description: 'Bounded Loki detection controls'
+  },
+  {
+    to: '/incidents',
+    label: 'Incident Queue',
+    description: 'Triage, analysis, and delivery state'
+  },
+  {
+    to: '/metrics',
+    label: 'Metrics Dashboard',
+    description: 'Incident and delivery outcomes'
+  }
 ]
 
 const navItems = computed(() => {
   const items = [...primaryNavItems]
   if (isDevelopmentModeEnabled.value || route.path === '/development') {
-    items.push({ to: '/development', label: 'Runtime Diagnostics' })
+    items.push({
+      to: '/development',
+      label: 'Runtime Diagnostics',
+      description: 'Backend modes and local diagnostics'
+    })
   }
   return items
 })
 
-const activeTitle = computed(() => {
-  const active = navItems.value.find((item) => item.to === route.path)
-  return active ? active.label : 'Dashboard'
+const activePage = computed(() => {
+  const active = navItems.value.find((item) => {
+    if (item.to === '/') {
+      return route.path === '/'
+    }
+    return route.path === item.to || route.path.startsWith(`${item.to}/`)
+  })
+  return active ?? primaryNavItems[0]
 })
 </script>
 
@@ -51,27 +84,27 @@ const activeTitle = computed(() => {
         </nav>
 
         <div class="sidebar-footer">
-          <span class="footer-dot" />
-          <span>Background processing</span>
+          <button
+            class="sidebar-dev-toggle"
+            :class="{ 'sidebar-dev-toggle--active': isDevelopmentModeEnabled }"
+            type="button"
+            :aria-pressed="isDevelopmentModeEnabled"
+            @click="toggleDevelopmentMode"
+          >
+            <span>Dev Mode</span>
+            <strong>{{ isDevelopmentModeEnabled ? 'On' : 'Off' }}</strong>
+          </button>
         </div>
       </aside>
 
       <main class="app-main">
         <header class="shell-topbar">
-          <div>
-            <p class="eyebrow">AI-Ops control plane</p>
-            <h2>{{ activeTitle }}</h2>
+          <div class="shell-page-heading">
+            <h2>{{ activePage.label }}</h2>
+            <p>{{ activePage.description }}</p>
           </div>
           <div class="shell-topbar-actions">
             <AppShellStatusStrip />
-            <button
-              class="button-secondary dev-mode-toggle"
-              :class="{ 'dev-mode-toggle--active': isDevelopmentModeEnabled }"
-              type="button"
-              @click="toggleDevelopmentMode"
-            >
-              {{ isDevelopmentModeEnabled ? 'Dev Mode On' : 'Dev Mode' }}
-            </button>
           </div>
         </header>
 

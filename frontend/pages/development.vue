@@ -12,6 +12,11 @@ import type {
 } from '~/types/api'
 
 type StatusTone = 'neutral' | 'success' | 'warning' | 'danger'
+type WorkerRole = {
+  id: string
+  label: string
+  description: string
+}
 
 const backend = useBackendApi()
 const { isDevelopmentModeEnabled, setDevelopmentMode } = useDevelopmentMode()
@@ -72,7 +77,6 @@ const pageStatusLabel = computed(() => {
 })
 
 const runtimeItems = computed(() => [
-  ['Runtime profile', runtime.value?.runtime_profile ?? 'unknown'],
   ['Environment', runtime.value?.environment ?? 'unknown'],
   ['Queue mode', runtime.value?.queue_mode ?? 'unknown'],
   ['Queue configured', formatBoolean(runtime.value?.queue_configured)],
@@ -159,16 +163,45 @@ const connectionRows = computed(() => [
   }))
 ])
 
-const workerItems = computed(() => {
+const workerRoleCatalog: Record<string, WorkerRole> = {
+  repo_sync_worker: {
+    id: 'repo_sync_worker',
+    label: 'Repository sync',
+    description: 'Syncs the configured GitHub repository and creates code snapshots.'
+  },
+  loki_detection_worker: {
+    id: 'loki_detection_worker',
+    label: 'Log detection',
+    description: 'Scans Loki logs and creates or updates incidents.'
+  },
+  incident_analysis_worker: {
+    id: 'incident_analysis_worker',
+    label: 'Incident analysis',
+    description: 'Generates summaries, root cause, evidence, and recommended actions.'
+  },
+  incident_delivery_worker: {
+    id: 'incident_delivery_worker',
+    label: 'Delivery',
+    description: 'Sends Slack notifications and ticket updates.'
+  }
+}
+
+const workerRoleItems = computed<WorkerRole[]>(() => {
   const automation = setup.value?.worker_automation
-  return automation?.required_workers.length
+  const workerIds = automation?.required_workers.length
     ? automation.required_workers
     : [
-        'repo sync worker',
-        'Loki polling worker',
-        'incident analysis worker',
-        'incident delivery worker'
+        'repo_sync_worker',
+        'loki_detection_worker',
+        'incident_analysis_worker',
+        'incident_delivery_worker'
       ]
+
+  return workerIds.map((workerId) => workerRoleCatalog[workerId] ?? {
+    id: workerId,
+    label: formatWorkerName(workerId),
+    description: 'Runs a configured background automation task.'
+  })
 })
 
 async function refreshDevelopment() {
@@ -207,6 +240,24 @@ function formatBoolean(value?: boolean | null): string {
     return 'unknown'
   }
   return value ? 'true' : 'false'
+}
+
+function formatWorkerMode(value?: string | null): string {
+  if (!value) {
+    return 'Unknown'
+  }
+  if (value === 'cloud') {
+    return 'Cloud'
+  }
+  return 'Terminal driven'
+}
+
+function formatWorkerName(value: string): string {
+  return value
+    .split(/[-_\s]+/)
+    .filter(Boolean)
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(' ')
 }
 
 function formatDateTime(value?: string | null): string {
@@ -310,11 +361,6 @@ onMounted(() => {
 
       <div class="dashboard-grid dashboard-grid--four">
         <article class="data-card">
-          <p class="metric-label">Runtime</p>
-          <p class="metric-value">{{ runtime?.runtime_profile ?? 'unknown' }}</p>
-          <p class="metric-note">{{ runtime?.environment ?? 'environment unknown' }}</p>
-        </article>
-        <article class="data-card">
           <p class="metric-label">Queue</p>
           <p class="metric-value">{{ runtime?.queue_mode ?? 'unknown' }}</p>
           <p class="metric-note">Configured: {{ formatBoolean(runtime?.queue_configured) }}</p>
@@ -328,6 +374,11 @@ onMounted(() => {
           <p class="metric-label">Storage</p>
           <p class="metric-value">{{ runtime?.storage_mode ?? 'unknown' }}</p>
           <p class="metric-note">Configured: {{ formatBoolean(runtime?.storage_configured) }}</p>
+        </article>
+        <article class="data-card">
+          <p class="metric-label">Worker mode</p>
+          <p class="metric-value">{{ formatWorkerMode(setup?.worker_automation.execution_mode) }}</p>
+          <p class="metric-note">Background runtime model</p>
         </article>
       </div>
 
@@ -459,33 +510,22 @@ onMounted(() => {
           <div class="section-heading">
             <h2>Worker model</h2>
             <AppStatusPill
-              :label="setup?.worker_automation.execution_mode ?? 'terminal_driven'"
+              :label="formatWorkerMode(setup?.worker_automation.execution_mode)"
               tone="neutral"
             />
           </div>
-          <div class="worker-list">
-            <div v-for="worker in workerItems" :key="worker" class="worker-chip">
-              {{ worker }}
+          <div class="worker-mode-summary">
+            <span>Worker mode</span>
+            <strong>{{ formatWorkerMode(setup?.worker_automation.execution_mode) }}</strong>
+          </div>
+          <div class="worker-role-list">
+            <div v-for="worker in workerRoleItems" :key="worker.id" class="worker-role-card">
+              <strong>{{ worker.label }}</strong>
+              <p>{{ worker.description }}</p>
             </div>
-          </div>
-          <div class="readiness-meta-row">
-            <span>UI controls workers</span>
-            <strong>{{ formatBoolean(setup?.worker_automation.ui_controls_workers) }}</strong>
-          </div>
-          <div class="readiness-meta-row">
-            <span>Automated Loki detection</span>
-            <strong>{{ formatBoolean(setup?.worker_automation.automated_loki_detection_supported) }}</strong>
           </div>
         </article>
       </div>
-
-      <article class="glass-panel">
-        <div class="section-heading">
-          <h2>Job payload</h2>
-          <AppStatusPill :label="jobDetail?.payload_json ? 'Available' : 'Empty'" tone="neutral" />
-        </div>
-        <pre class="diagnostic-json">{{ jobDetail?.payload_json ?? 'No payload returned for the latest job.' }}</pre>
-      </article>
     </template>
   </section>
 </template>

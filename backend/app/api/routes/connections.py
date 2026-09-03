@@ -17,6 +17,14 @@ from app.services.connection_service import (
     list_github_connections,
     list_loki_connections,
 )
+from app.services.github_validation_service import (
+    GitHubValidationError,
+    validate_github_connection,
+)
+from app.services.loki_validation_service import (
+    LokiValidationError,
+    validate_loki_connection,
+)
 
 router = APIRouter(
     prefix=f"/api/{settings.api_version}/connections",
@@ -43,6 +51,10 @@ def create_github_connection_endpoint(
     payload: GitHubConnectionCreate,
     db: Session = Depends(get_db),
 ) -> GitHubConnectionResponse:
+    try:
+        validate_github_connection(payload)
+    except GitHubValidationError as exc:
+        raise _validation_error(exc) from exc
     return create_github_connection(db, payload)
 
 
@@ -73,6 +85,10 @@ def create_loki_connection_endpoint(
     payload: LokiConnectionCreate,
     db: Session = Depends(get_db),
 ) -> LokiConnectionResponse:
+    try:
+        validate_loki_connection(payload)
+    except LokiValidationError as exc:
+        raise _validation_error(exc) from exc
     return create_loki_connection(db, payload)
 
 
@@ -93,3 +109,22 @@ def get_loki_connection_endpoint(
         raise _not_found("Loki connection")
     return connection
 
+
+def _validation_error(exc: GitHubValidationError | LokiValidationError) -> HTTPException:
+    detail = {
+        "code": exc.code,
+        "message": exc.message,
+    }
+    if exc.field is not None:
+        detail["fields"] = [
+            {
+                "loc": ["body", exc.field],
+                "message": exc.message,
+                "type": exc.code,
+            }
+        ]
+
+    return HTTPException(
+        status_code=exc.http_status_code,
+        detail=detail,
+    )

@@ -9,12 +9,30 @@ import type {
 } from '~/types/api'
 
 type ReadinessTone = 'neutral' | 'success' | 'warning' | 'danger'
+type ReadinessCardKey =
+  | 'system'
+  | 'repository'
+  | 'snapshot'
+  | 'log-source'
+  | 'delivery'
+  | 'workflow'
 
 type ReadinessItem = {
+  key?: ReadinessCardKey
   label: string
   value: string
   tone: ReadinessTone
+  note?: string
 }
+
+type ReadinessDetailItem = {
+  label: string
+  value: string
+  tone: ReadinessTone
+  note?: string
+}
+
+type ConnectionValidationErrors = Record<string, string>
 
 const backend = useBackendApi()
 const healthState = useClientAsyncState<HealthResponse>()
@@ -33,6 +51,7 @@ const lokiName = ref('')
 const lokiBaseUrl = ref('')
 const lokiDefaultQuery = ref('{service_name="demo-order-service"}')
 const lokiEnvironment = ref('development')
+const expandedReadinessKey = ref<ReadinessCardKey | null>(null)
 
 const isRefreshing = computed(
   () =>
@@ -49,19 +68,99 @@ const lokiConnections = computed(() => lokiConnectionsState.data.value ?? [])
 const isCreatingGitHub = computed(() => createGitHubState.isPending.value)
 const isCreatingLoki = computed(() => createLokiState.isPending.value)
 
+const githubValidationErrors = computed<ConnectionValidationErrors>(() => {
+  const errors: ConnectionValidationErrors = {}
+  const name = githubName.value.trim()
+  const owner = githubOwner.value.trim()
+  const repo = githubRepo.value.trim()
+  const branch = githubDefaultBranch.value.trim()
+
+  if (!name) {
+    errors.name = 'Connection name is required.'
+  } else if (name.length > 200) {
+    errors.name = 'Connection name must be 200 characters or fewer.'
+  }
+
+  if (!owner) {
+    errors.owner = 'GitHub owner is required.'
+  } else if (!isValidGitHubOwner(owner)) {
+    errors.owner = 'Use a valid GitHub owner or organization name.'
+  }
+
+  if (!repo) {
+    errors.repo = 'Repository name is required.'
+  } else if (!isValidGitHubRepo(repo)) {
+    errors.repo = 'Use a valid GitHub repository name.'
+  }
+
+  if (!branch) {
+    errors.branch = 'Branch name is required.'
+  } else if (!isValidGitRefName(branch)) {
+    errors.branch = 'Use a valid Git branch name.'
+  }
+
+  return errors
+})
+
+const lokiValidationErrors = computed<ConnectionValidationErrors>(() => {
+  const errors: ConnectionValidationErrors = {}
+  const name = lokiName.value.trim()
+  const baseUrl = lokiBaseUrl.value.trim()
+  const query = lokiDefaultQuery.value.trim()
+  const environment = lokiEnvironment.value.trim()
+
+  if (!name) {
+    errors.name = 'Connection name is required.'
+  } else if (name.length > 200) {
+    errors.name = 'Connection name must be 200 characters or fewer.'
+  }
+
+  if (!baseUrl) {
+    errors.baseUrl = 'Loki base URL is required.'
+  } else if (!isValidLokiBaseUrl(baseUrl)) {
+    errors.baseUrl = 'Use a valid HTTP(S) Loki or Grafana Cloud Loki URL.'
+  }
+
+  if (!environment) {
+    errors.environment = 'Environment is required.'
+  } else if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(environment)) {
+    errors.environment = 'Use letters, numbers, dots, dashes, or underscores.'
+  }
+
+  if (!query) {
+    errors.query = 'Default LogQL query is required.'
+  } else if (!isLikelyLogQlSelector(query)) {
+    errors.query = 'Use a Loki label selector such as {service_name="demo-order-service"}.'
+  }
+
+  return errors
+})
+
+const shouldShowGitHubValidation = computed(
+  () =>
+    githubName.value.trim().length > 0 ||
+    githubOwner.value.trim().length > 0 ||
+    githubRepo.value.trim().length > 0 ||
+    githubDefaultBranch.value.trim() !== 'main'
+)
+
+const shouldShowLokiValidation = computed(
+  () =>
+    lokiName.value.trim().length > 0 ||
+    lokiBaseUrl.value.trim().length > 0 ||
+    lokiDefaultQuery.value.trim() !== '{service_name="demo-order-service"}' ||
+    lokiEnvironment.value.trim() !== 'development'
+)
+
 const canCreateGitHubConnection = computed(
   () =>
-    githubName.value.trim().length > 0 &&
-    githubOwner.value.trim().length > 0 &&
-    githubRepo.value.trim().length > 0 &&
+    Object.keys(githubValidationErrors.value).length === 0 &&
     !isCreatingGitHub.value
 )
 
 const canCreateLokiConnection = computed(
   () =>
-    lokiName.value.trim().length > 0 &&
-    lokiBaseUrl.value.trim().length > 0 &&
-    lokiDefaultQuery.value.trim().length > 0 &&
+    Object.keys(lokiValidationErrors.value).length === 0 &&
     !isCreatingLoki.value
 )
 
@@ -84,171 +183,294 @@ const pageStatusLabel = computed(() => {
 
 const readinessItems = computed<ReadinessItem[]>(() => {
   const current = setup.value
+  const healthOk = healthState.data.value?.status === 'ok'
+  const systemReady = healthOk && Boolean(current?.readiness.backend_ready)
+  const workflowReady = Boolean(current?.readiness.full_workflow_ready)
+  const repositoryReady = Boolean(current?.readiness.repository_configured)
+  const logConnectionReady = Boolean(
+    current?.readiness.loki_configured && current?.readiness.loki_credentials_configured
+  )
+  const snapshotReady = Boolean(
+    current?.readiness.repository_synced &&
+    current?.readiness.repository_snapshot_files_available
+  )
+  const deliveryReady = Boolean(current?.readiness.delivery_ready)
+
   return [
     {
+      key: 'system',
       label: 'System',
-      value: healthState.data.value?.status === 'ok' ? 'Reachable' : 'Unavailable',
-      tone: healthState.data.value?.status === 'ok' ? 'success' : 'danger'
+      value: systemReady ? 'Reachable' : isRefreshing.value ? 'Checking' : 'Unavailable',
+      tone: systemReady ? 'success' : healthState.isError.value ? 'danger' : 'warning',
+      note: systemReady
+        ? 'Backend API, queue, and storage are available.'
+        : 'Backend reachability, queue, or storage needs attention.'
     },
     {
-      label: 'Automation',
-      value: current?.readiness.analysis_ready ? 'Ready' : 'Pending',
-      tone: current?.readiness.analysis_ready ? 'success' : 'warning'
+      key: 'repository',
+      label: 'Code Repository',
+      value: repositoryReady ? 'Configured' : isRefreshing.value ? 'Checking' : 'Missing',
+      tone: repositoryReady ? 'success' : 'warning',
+      note: current?.repository
+        ? `${current.repository.owner}/${current.repository.repo} on ${current.repository.default_branch}`
+        : 'Repository connection is required for code-aware analysis.'
     },
     {
-      label: 'Repository',
-      value: current?.readiness.repository_configured ? 'Configured' : 'Missing',
-      tone: current?.readiness.repository_configured ? 'success' : 'warning'
+      key: 'snapshot',
+      label: 'Repository Snapshot',
+      value: snapshotReady ? 'Available' : isRefreshing.value ? 'Checking' : 'Not synced',
+      tone: snapshotReady ? 'success' : 'warning',
+      note: snapshotReady
+        ? 'Latest synced code snapshot is available for analysis.'
+        : 'Run repository sync before analysis can use code context.'
     },
     {
-      label: 'Loki',
-      value: current?.readiness.loki_configured ? 'Configured' : 'Missing',
-      tone: current?.readiness.loki_configured ? 'success' : 'warning'
+      key: 'log-source',
+      label: 'Log Source',
+      value: logConnectionReady
+        ? 'Connected'
+        : current?.readiness.loki_configured
+          ? 'Needs access'
+          : isRefreshing.value
+            ? 'Checking'
+            : 'Missing',
+      tone: logConnectionReady ? 'success' : 'warning',
+      note: logConnectionReady
+        ? 'Loki-compatible source and credentials are ready.'
+        : 'Log detection needs a Loki-compatible source and backend credentials.'
     },
     {
-      label: 'Snapshot',
-      value: current?.readiness.repository_synced ? 'Available' : 'Not synced',
-      tone: current?.readiness.repository_synced ? 'success' : 'warning'
-    },
-    {
+      key: 'delivery',
       label: 'Delivery',
-      value: current?.readiness.delivery_ready ? 'Ready' : 'Not ready',
-      tone: current?.readiness.delivery_ready ? 'success' : 'warning'
+      value: deliveryReady ? 'Ready' : isRefreshing.value ? 'Checking' : 'Not ready',
+      tone: deliveryReady ? 'success' : 'warning',
+      note: deliveryReady
+        ? 'Slack and ticket delivery are configured.'
+        : 'Slack and ticket delivery must both be configured.'
+    },
+    {
+      key: 'workflow',
+      label: 'Workflow',
+      value: workflowReady ? 'Ready' : isRefreshing.value ? 'Checking' : 'Needs setup',
+      tone: workflowReady ? 'success' : 'warning',
+      note: workflowReadinessNote(current)
     }
   ]
 })
 
-const connectionItems = computed<ReadinessItem[]>(() => {
+function readinessDetailsFor(key?: ReadinessCardKey): ReadinessDetailItem[] {
   const current = setup.value
-  return [
-    {
-      label: 'GitHub connection',
-      value: current?.repository
-        ? `${current.repository.owner}/${current.repository.repo}`
-        : 'Not configured',
-      tone: current?.repository ? 'success' : 'warning'
-    },
-    {
-      label: 'Repository sync',
-      value: current?.latest_repo_sync_job?.status ?? 'Not started',
-      tone: statusTone(current?.latest_repo_sync_job?.status)
-    },
-    {
-      label: 'Repository snapshot',
-      value: current?.latest_repository_snapshot ? 'Available' : 'Not available',
-      tone: current?.latest_repository_snapshot ? 'success' : 'warning'
-    },
-    {
-      label: 'Log source',
-      value: current?.loki?.name ?? 'Not configured',
-      tone: current?.loki ? 'success' : 'warning'
-    },
-    {
-      label: 'Log access',
-      value: current?.readiness.loki_credentials_configured ? 'Ready' : 'Pending',
-      tone: current?.readiness.loki_credentials_configured ? 'success' : 'warning'
-    }
-  ]
-})
 
-const deliveryItems = computed<ReadinessItem[]>(() => {
-  const current = setup.value
-  return [
-    {
-      label: 'Slack',
-      value: current?.slack.configured ? 'Configured' : 'Pending',
-      tone: current?.slack.configured ? 'success' : 'warning'
-    },
-    {
-      label: 'Ticket',
-      value: current?.ticket.configured ? 'Configured' : 'Pending',
-      tone: current?.ticket.configured ? 'success' : 'warning'
-    }
-  ]
-})
+  if (!current) {
+    return [
+      {
+        label: 'Status',
+        value: isRefreshing.value ? 'Checking' : 'Unavailable',
+        tone: setupState.isError.value ? 'danger' : 'warning',
+        note: 'Readiness details load from the backend setup status.'
+      }
+    ]
+  }
 
-const automationItems = computed<ReadinessItem[]>(() => {
-  const current = setup.value
+  if (key === 'system') {
+    return [
+      {
+        label: 'Backend API',
+        value: healthState.data.value?.status === 'ok' ? 'Reachable' : 'Unavailable',
+        tone: healthState.data.value?.status === 'ok' ? 'success' : 'danger'
+      },
+      {
+        label: 'Queue',
+        value: current.runtime.queue_configured ? 'Configured' : 'Not configured',
+        tone: current.runtime.queue_configured ? 'success' : 'warning'
+      },
+      {
+        label: 'Storage',
+        value: current.runtime.storage_configured ? 'Configured' : 'Not configured',
+        tone: current.runtime.storage_configured ? 'success' : 'warning'
+      }
+    ]
+  }
+
+  if (key === 'repository') {
+    return [
+      {
+        label: 'Connection',
+        value: current.readiness.repository_configured ? 'Configured' : 'Missing',
+        tone: current.readiness.repository_configured ? 'success' : 'warning'
+      },
+      {
+        label: 'Repository',
+        value: current.repository
+          ? `${current.repository.owner}/${current.repository.repo}`
+          : 'Not configured',
+        tone: current.repository ? 'success' : 'warning'
+      },
+      {
+        label: 'Branch',
+        value: current.repository?.default_branch ?? 'Not configured',
+        tone: current.repository?.default_branch ? 'success' : 'warning'
+      },
+      {
+        label: 'Status',
+        value: current.repository?.connection_status ?? 'Not configured',
+        tone: current.readiness.repository_configured ? 'success' : 'warning'
+      }
+    ]
+  }
+
+  if (key === 'snapshot') {
+    return [
+      {
+        label: 'Sync job',
+        value: current.latest_repo_sync_job?.status ?? 'Not started',
+        tone: jobTone(current.latest_repo_sync_job?.status)
+      },
+      {
+        label: 'Snapshot',
+        value: current.readiness.repository_synced ? 'Available' : 'Missing',
+        tone: current.readiness.repository_synced ? 'success' : 'warning'
+      },
+      {
+        label: 'Files',
+        value: current.readiness.repository_snapshot_files_available ? 'Available' : 'Unavailable',
+        tone: current.readiness.repository_snapshot_files_available ? 'success' : 'warning'
+      },
+      {
+        label: 'Commit',
+        value: shortCommit(current.latest_repository_snapshot?.commit_sha) ?? 'Not available',
+        tone: current.latest_repository_snapshot?.commit_sha ? 'success' : 'warning'
+      }
+    ]
+  }
+
+  if (key === 'log-source') {
+    return [
+      {
+        label: 'Connection',
+        value: current.readiness.loki_configured ? 'Configured' : 'Missing',
+        tone: current.readiness.loki_configured ? 'success' : 'warning'
+      },
+      {
+        label: 'Access',
+        value: current.readiness.loki_credentials_configured ? 'Ready' : 'Needs credentials',
+        tone: current.readiness.loki_credentials_configured ? 'success' : 'warning'
+      },
+      {
+        label: 'Source',
+        value: current.loki?.name ?? 'Not configured',
+        tone: current.loki ? 'success' : 'warning'
+      },
+      {
+        label: 'Environment',
+        value: current.loki?.environment ?? 'Not configured',
+        tone: current.loki?.environment ? 'success' : 'warning'
+      }
+    ]
+  }
+
+  if (key === 'delivery') {
+    return [
+      {
+        label: 'Slack',
+        value: current.slack.configured ? 'Configured' : 'Pending',
+        tone: current.slack.configured ? 'success' : 'warning'
+      },
+      {
+        label: 'Ticket',
+        value: current.ticket.configured ? 'Configured' : 'Pending',
+        tone: current.ticket.configured ? 'success' : 'warning'
+      },
+      {
+        label: 'Slack target',
+        value: current.slack.target ?? 'Not configured',
+        tone: current.slack.target ? 'success' : 'warning'
+      },
+      {
+        label: 'Ticket target',
+        value: current.ticket.target ?? 'Not configured',
+        tone: current.ticket.target ? 'success' : 'warning'
+      }
+    ]
+  }
+
   return [
-    {
-      label: 'Repository context',
-      value: current?.readiness.repository_synced ? 'Available' : 'Waiting',
-      tone: current?.readiness.repository_synced ? 'success' : 'warning'
-    },
     {
       label: 'Detection',
-      value: current?.readiness.detection_ready ? 'Ready' : 'Pending',
-      tone: current?.readiness.detection_ready ? 'success' : 'warning'
+      value: current.readiness.detection_ready ? 'Ready' : 'Pending',
+      tone: current.readiness.detection_ready ? 'success' : 'warning'
     },
     {
       label: 'Analysis',
-      value: current?.readiness.analysis_ready ? 'Ready' : 'Pending',
-      tone: current?.readiness.analysis_ready ? 'success' : 'warning'
+      value: current.readiness.analysis_ready ? 'Ready' : 'Pending',
+      tone: current.readiness.analysis_ready ? 'success' : 'warning'
     },
     {
       label: 'Delivery',
-      value: current?.readiness.delivery_ready ? 'Ready' : 'Pending',
-      tone: current?.readiness.delivery_ready ? 'success' : 'warning'
+      value: current.readiness.delivery_ready ? 'Ready' : 'Pending',
+      tone: current.readiness.delivery_ready ? 'success' : 'warning'
+    },
+    {
+      label: 'End-to-end workflow',
+      value: current.readiness.full_workflow_ready ? 'Ready' : 'Needs setup',
+      tone: current.readiness.full_workflow_ready ? 'success' : 'warning',
+      note: workflowReadinessNote(current)
     }
   ]
-})
+}
 
-const configurationItems = computed<ReadinessItem[]>(() => {
+const setupProgressItems = computed<ReadinessItem[]>(() => {
   const current = setup.value
+  const systemReady = healthState.data.value?.status === 'ok' && Boolean(current?.readiness.backend_ready)
+  const repositoryReady = Boolean(current?.readiness.repository_configured)
+  const snapshotReady = Boolean(
+    current?.readiness.repository_synced &&
+    current?.readiness.repository_snapshot_files_available
+  )
+  const logSourceReady = Boolean(
+    current?.readiness.loki_configured && current?.readiness.loki_credentials_configured
+  )
+  const deliveryReady = Boolean(current?.readiness.delivery_ready)
+  const workflowReady = Boolean(current?.readiness.full_workflow_ready)
+
   return [
     {
-      label: 'Repositories',
-      value: `${githubConnections.value.length} connected`,
-      tone: githubConnections.value.length > 0 ? 'success' : 'warning'
+      label: 'System reachable',
+      value: systemReady ? 'Ready' : isRefreshing.value ? 'Checking' : 'Needs attention',
+      tone: systemReady ? 'success' : healthState.isError.value ? 'danger' : 'warning'
     },
     {
-      label: 'Log sources',
-      value: `${lokiConnections.value.length} connected`,
-      tone: lokiConnections.value.length > 0 ? 'success' : 'warning'
+      label: 'Repository connected',
+      value: repositoryReady ? 'Configured' : isRefreshing.value ? 'Checking' : 'Missing',
+      tone: repositoryReady ? 'success' : 'warning'
     },
     {
-      label: 'Snapshot',
-      value: current?.latest_repository_snapshot
-        ? shortCommit(current.latest_repository_snapshot.commit_sha) ?? 'Available'
-        : 'Not available',
-      tone: current?.latest_repository_snapshot ? 'success' : 'warning'
+      label: 'Snapshot synced',
+      value: snapshotReady ? 'Available' : isRefreshing.value ? 'Checking' : 'Not synced',
+      tone: snapshotReady ? 'success' : 'warning'
     },
     {
-      label: 'Latest update',
-      value: updatedAt.value,
-      tone: current ? 'neutral' : 'warning'
+      label: 'Log source connected',
+      value: logSourceReady
+        ? 'Ready'
+        : current?.readiness.loki_configured
+          ? 'Needs access'
+          : isRefreshing.value
+            ? 'Checking'
+            : 'Missing',
+      tone: logSourceReady ? 'success' : 'warning'
+    },
+    {
+      label: 'Delivery configured',
+      value: deliveryReady ? 'Ready' : isRefreshing.value ? 'Checking' : 'Pending',
+      tone: deliveryReady ? 'success' : 'warning'
+    },
+    {
+      label: 'Workflow ready',
+      value: workflowReady ? 'Ready' : isRefreshing.value ? 'Checking' : 'Needs setup',
+      tone: workflowReady ? 'success' : 'warning'
     }
   ]
-})
-
-const setupStateItems = computed(() => [
-  {
-    label: 'Loading',
-    value: isRefreshing.value ? 'Active' : 'Idle',
-    tone: isRefreshing.value ? 'warning' : 'neutral'
-  },
-  {
-    label: 'Pending',
-    value: setup.value?.readiness.full_workflow_ready ? 'Clear' : 'Open',
-    tone: setup.value?.readiness.full_workflow_ready ? 'success' : 'warning'
-  },
-  {
-    label: 'Failed',
-    value: pageTone.value === 'danger' ? 'Needs review' : 'Clear',
-    tone: pageTone.value === 'danger' ? 'danger' : 'neutral'
-  },
-  {
-    label: 'Completed',
-    value: setup.value?.readiness.full_workflow_ready ? 'Ready' : 'Not ready',
-    tone: setup.value?.readiness.full_workflow_ready ? 'success' : 'neutral'
-  }
-])
-
-const updatedAt = computed(() => {
-  const timestamp =
-    setup.value?.latest_repo_sync_job?.updated_at ??
-    setup.value?.latest_repository_snapshot?.updated_at
-  return timestamp ? formatDateTime(timestamp) : 'Awaiting status update'
 })
 
 async function refreshSetup() {
@@ -259,6 +481,14 @@ async function refreshSetup() {
     githubConnectionsState.execute(() => backend.listGitHubConnections()),
     lokiConnectionsState.execute(() => backend.listLokiConnections())
   ])
+}
+
+function toggleReadinessDetails(key?: ReadinessCardKey) {
+  if (!key) {
+    return
+  }
+
+  expandedReadinessKey.value = expandedReadinessKey.value === key ? null : key
 }
 
 async function createGitHubConnection() {
@@ -311,7 +541,85 @@ async function createLokiConnection() {
   await refreshSetup()
 }
 
-function statusTone(status?: string | null): ReadinessTone {
+function workflowReadinessNote(current?: SetupStatusResponse | null): string {
+  if (!current) {
+    return 'Checking detection, analysis, and delivery prerequisites.'
+  }
+  if (current.readiness.full_workflow_ready) {
+    return 'Detection, analysis, and delivery are configured end to end.'
+  }
+  if (!current.readiness.repository_configured) {
+    return 'Repository connection is missing.'
+  }
+  if (!current.readiness.repository_synced) {
+    return 'Repository snapshot is missing.'
+  }
+  if (!current.readiness.repository_snapshot_files_available) {
+    return 'Repository snapshot files are unavailable.'
+  }
+  if (!current.readiness.loki_configured) {
+    return 'Log source connection is missing.'
+  }
+  if (!current.readiness.loki_credentials_configured) {
+    return 'Log source credentials are missing in the backend.'
+  }
+  if (!current.readiness.analysis_ready) {
+    return 'Agent runtime is not ready.'
+  }
+  if (!current.readiness.delivery_ready) {
+    return 'Slack or ticket delivery is incomplete.'
+  }
+  return 'Setup is incomplete.'
+}
+
+function isValidGitHubOwner(value: string): boolean {
+  return /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/.test(value)
+}
+
+function isValidGitHubRepo(value: string): boolean {
+  return (
+    value.length <= 100 &&
+    value !== '.' &&
+    value !== '..' &&
+    /^[A-Za-z0-9._-]+$/.test(value)
+  )
+}
+
+function isValidGitRefName(value: string): boolean {
+  return (
+    value.length <= 200 &&
+    !value.startsWith('/') &&
+    !value.endsWith('/') &&
+    !value.endsWith('.') &&
+    !value.includes('//') &&
+    !value.includes('..') &&
+    !value.includes('@{') &&
+    !/[~^:?*[\\\]\s]/.test(value)
+  )
+}
+
+function isValidLokiBaseUrl(value: string): boolean {
+  try {
+    const parsedUrl = new URL(value)
+    const hostname = parsedUrl.hostname.toLowerCase()
+    const pathname = parsedUrl.pathname.toLowerCase()
+    const isHttp = parsedUrl.protocol === 'https:' || parsedUrl.protocol === 'http:'
+    const looksLikeLoki =
+      hostname.includes('grafana.net') ||
+      hostname.includes('loki') ||
+      pathname.includes('/loki')
+
+    return isHttp && Boolean(parsedUrl.hostname) && looksLikeLoki
+  } catch {
+    return false
+  }
+}
+
+function isLikelyLogQlSelector(value: string): boolean {
+  return /^\{[^{}=]+="[^"]+"\}$/.test(value) || /^\{.+\}$/.test(value)
+}
+
+function jobTone(status?: string | null): ReadinessTone {
   if (!status) {
     return 'warning'
   }
@@ -326,13 +634,6 @@ function statusTone(status?: string | null): ReadinessTone {
 
 function shortCommit(commitSha?: string | null): string | null {
   return commitSha ? commitSha.slice(0, 12) : null
-}
-
-function formatDateTime(value: string): string {
-  return new Intl.DateTimeFormat(undefined, {
-    dateStyle: 'medium',
-    timeStyle: 'short'
-  }).format(new Date(value))
 }
 
 function formatConnectionDate(value: string): string {
@@ -353,8 +654,10 @@ onMounted(() => {
   <section class="page-surface">
     <header class="page-header">
       <div>
-        <p class="eyebrow">Setup</p>
         <h1>Readiness control</h1>
+        <p class="page-intro">
+          Configure the connections and prerequisites needed to detect, analyze, and deliver incidents.
+        </p>
       </div>
       <div class="page-actions">
         <AppStatusPill :label="pageStatusLabel" :tone="pageTone" />
@@ -372,14 +675,44 @@ onMounted(() => {
     <div class="dashboard-grid dashboard-grid--three">
       <article
         v-for="item in readinessItems"
-        :key="item.label"
-        class="data-card readiness-summary-card"
+        :key="item.key"
+        class="data-card readiness-summary-card readiness-summary-card--selectable"
+        :class="{ 'readiness-summary-card--active': item.key === expandedReadinessKey }"
       >
-        <div class="readiness-card-header">
-          <span class="state-dot" :class="`state-dot--${item.tone}`" />
-          <p class="metric-label">{{ item.label }}</p>
+        <button
+          class="readiness-card-toggle"
+          type="button"
+          :aria-expanded="item.key === expandedReadinessKey"
+          @click="toggleReadinessDetails(item.key)"
+        >
+          <div class="readiness-card-header">
+            <span class="state-dot" :class="`state-dot--${item.tone}`" />
+            <p class="metric-label">{{ item.label }}</p>
+          </div>
+          <p class="metric-value">{{ item.value }}</p>
+          <p v-if="item.note" class="metric-note">{{ item.note }}</p>
+          <span class="readiness-card-action">
+            {{ item.key === expandedReadinessKey ? 'Hide details' : 'View details' }}
+          </span>
+        </button>
+
+        <div
+          v-if="item.key === expandedReadinessKey"
+          class="readiness-card-details"
+          :aria-label="`${item.label} readiness details`"
+        >
+          <div
+            v-for="detail in readinessDetailsFor(item.key)"
+            :key="detail.label"
+            class="readiness-card-detail-row"
+          >
+            <div>
+              <span>{{ detail.label }}</span>
+              <p v-if="detail.note">{{ detail.note }}</p>
+            </div>
+            <AppStatusPill :label="detail.value" :tone="detail.tone" />
+          </div>
         </div>
-        <p class="metric-value">{{ item.value }}</p>
       </article>
     </div>
 
@@ -397,23 +730,37 @@ onMounted(() => {
       </span>
     </div>
 
-    <div class="workflow-state-strip">
-      <div
-        v-for="item in setupStateItems"
-        :key="item.label"
-        class="workflow-state-card"
-      >
-        <span class="state-dot" :class="`state-dot--${item.tone}`" />
-        <div>
-          <span>{{ item.label }}</span>
-          <strong>{{ item.value }}</strong>
+    <section class="glass-panel setup-progress-panel">
+      <div class="section-heading">
+        <h2>Setup progress</h2>
+        <AppStatusPill
+          :label="setup?.readiness.full_workflow_ready ? 'Complete' : 'In progress'"
+          :tone="setup?.readiness.full_workflow_ready ? 'success' : 'warning'"
+        />
+      </div>
+      <div class="setup-progress-strip" aria-label="Setup progress">
+        <div
+          v-for="(item, index) in setupProgressItems"
+          :key="item.label"
+          class="setup-progress-step"
+          :class="`setup-progress-step--${item.tone}`"
+        >
+          <span class="setup-progress-index">{{ String(index + 1).padStart(2, '0') }}</span>
+          <span class="state-dot" :class="`state-dot--${item.tone}`" />
+          <div>
+            <strong>{{ item.label }}</strong>
+            <span>{{ item.value }}</span>
+          </div>
         </div>
       </div>
-    </div>
+    </section>
 
-    <article class="glass-panel setup-panel">
-      <div class="section-heading">
-        <h2>GitHub repository connections</h2>
+    <article class="glass-panel setup-panel setup-connection-panel">
+      <div class="section-heading setup-connection-heading">
+        <div class="section-title-block">
+          <h2>Code Repository Connection</h2>
+          <p>Connect the GitHub repository used for code-aware incident analysis.</p>
+        </div>
         <AppStatusPill
           :label="`${githubConnections.length} configured`"
           :tone="githubConnections.length > 0 ? 'success' : 'warning'"
@@ -428,7 +775,11 @@ onMounted(() => {
             type="text"
             autocomplete="off"
             placeholder="Demo order service"
+            :aria-invalid="Boolean(shouldShowGitHubValidation && githubValidationErrors.name)"
           />
+          <small v-if="shouldShowGitHubValidation && githubValidationErrors.name" class="form-error">
+            {{ githubValidationErrors.name }}
+          </small>
         </label>
         <label class="form-field">
           <span>Owner</span>
@@ -437,7 +788,11 @@ onMounted(() => {
             type="text"
             autocomplete="off"
             placeholder="github-org"
+            :aria-invalid="Boolean(shouldShowGitHubValidation && githubValidationErrors.owner)"
           />
+          <small v-if="shouldShowGitHubValidation && githubValidationErrors.owner" class="form-error">
+            {{ githubValidationErrors.owner }}
+          </small>
         </label>
         <label class="form-field">
           <span>Repository</span>
@@ -446,7 +801,11 @@ onMounted(() => {
             type="text"
             autocomplete="off"
             placeholder="repo-name"
+            :aria-invalid="Boolean(shouldShowGitHubValidation && githubValidationErrors.repo)"
           />
+          <small v-if="shouldShowGitHubValidation && githubValidationErrors.repo" class="form-error">
+            {{ githubValidationErrors.repo }}
+          </small>
         </label>
         <label class="form-field">
           <span>Branch</span>
@@ -455,14 +814,18 @@ onMounted(() => {
             type="text"
             autocomplete="off"
             placeholder="main"
+            :aria-invalid="Boolean(shouldShowGitHubValidation && githubValidationErrors.branch)"
           />
+          <small v-if="shouldShowGitHubValidation && githubValidationErrors.branch" class="form-error">
+            {{ githubValidationErrors.branch }}
+          </small>
         </label>
         <button
           class="button-primary connection-submit"
           type="submit"
           :disabled="!canCreateGitHubConnection"
         >
-          {{ isCreatingGitHub ? 'Creating' : 'Create connection' }}
+          {{ isCreatingGitHub ? 'Saving' : 'Save repository' }}
         </button>
       </form>
 
@@ -472,13 +835,13 @@ onMounted(() => {
 
       <div class="connection-list" aria-label="GitHub connections">
         <div v-if="githubConnectionsState.isPending.value" class="empty-state-row">
-          Loading GitHub connections
+          Loading repository connections
         </div>
         <div v-else-if="githubConnectionsState.error.value" class="empty-state-row">
           {{ githubConnectionsState.error.value.message }}
         </div>
         <div v-else-if="githubConnections.length === 0" class="empty-state-row">
-          No GitHub repository connections yet.
+          No code repository connections yet.
         </div>
         <template v-else>
           <div
@@ -507,9 +870,12 @@ onMounted(() => {
       </div>
     </article>
 
-    <article class="glass-panel setup-panel">
-      <div class="section-heading">
-        <h2>Loki log source connections</h2>
+    <article class="glass-panel setup-panel setup-connection-panel">
+      <div class="section-heading setup-connection-heading">
+        <div class="section-title-block">
+          <h2>Log Connection</h2>
+          <p>Only Loki-compatible log sources are supported currently.</p>
+        </div>
         <AppStatusPill
           :label="`${lokiConnections.length} configured`"
           :tone="lokiConnections.length > 0 ? 'success' : 'warning'"
@@ -524,7 +890,11 @@ onMounted(() => {
             type="text"
             autocomplete="off"
             placeholder="Grafana Cloud Loki"
+            :aria-invalid="Boolean(shouldShowLokiValidation && lokiValidationErrors.name)"
           />
+          <small v-if="shouldShowLokiValidation && lokiValidationErrors.name" class="form-error">
+            {{ lokiValidationErrors.name }}
+          </small>
         </label>
         <label class="form-field">
           <span>Base URL</span>
@@ -533,7 +903,11 @@ onMounted(() => {
             type="url"
             autocomplete="off"
             placeholder="https://logs-prod.example.grafana.net"
+            :aria-invalid="Boolean(shouldShowLokiValidation && lokiValidationErrors.baseUrl)"
           />
+          <small v-if="shouldShowLokiValidation && lokiValidationErrors.baseUrl" class="form-error">
+            {{ lokiValidationErrors.baseUrl }}
+          </small>
         </label>
         <label class="form-field">
           <span>Environment</span>
@@ -542,7 +916,11 @@ onMounted(() => {
             type="text"
             autocomplete="off"
             placeholder="development"
+            :aria-invalid="Boolean(shouldShowLokiValidation && lokiValidationErrors.environment)"
           />
+          <small v-if="shouldShowLokiValidation && lokiValidationErrors.environment" class="form-error">
+            {{ lokiValidationErrors.environment }}
+          </small>
         </label>
         <label class="form-field form-field--query">
           <span>Default LogQL query</span>
@@ -551,14 +929,18 @@ onMounted(() => {
             rows="2"
             autocomplete="off"
             placeholder="{service_name=&quot;demo-order-service&quot;}"
+            :aria-invalid="Boolean(shouldShowLokiValidation && lokiValidationErrors.query)"
           />
+          <small v-if="shouldShowLokiValidation && lokiValidationErrors.query" class="form-error">
+            {{ lokiValidationErrors.query }}
+          </small>
         </label>
         <button
           class="button-primary connection-submit"
           type="submit"
           :disabled="!canCreateLokiConnection"
         >
-          {{ isCreatingLoki ? 'Creating' : 'Create log source' }}
+          {{ isCreatingLoki ? 'Saving' : 'Save log connection' }}
         </button>
       </form>
 
@@ -568,13 +950,13 @@ onMounted(() => {
 
       <div class="connection-list" aria-label="Loki connections">
         <div v-if="lokiConnectionsState.isPending.value" class="empty-state-row">
-          Loading Loki connections
+          Loading log connections
         </div>
         <div v-else-if="lokiConnectionsState.error.value" class="empty-state-row">
           {{ lokiConnectionsState.error.value.message }}
         </div>
         <div v-else-if="lokiConnections.length === 0" class="empty-state-row">
-          No Loki log source connections yet.
+          No log connections yet.
         </div>
         <template v-else>
           <div
@@ -603,80 +985,5 @@ onMounted(() => {
       </div>
     </article>
 
-    <div class="setup-grid">
-      <article class="glass-panel setup-panel">
-        <div class="section-heading">
-          <h2>Workflow readiness</h2>
-          <AppStatusPill
-            :label="setup?.readiness.full_workflow_ready ? 'Complete' : 'Staged'"
-            :tone="setup?.readiness.full_workflow_ready ? 'success' : 'warning'"
-          />
-        </div>
-        <div class="readiness-list">
-          <div
-            v-for="item in connectionItems"
-            :key="item.label"
-            class="readiness-row"
-          >
-            <span class="state-dot" :class="`state-dot--${item.tone}`" />
-            <span>{{ item.label }}</span>
-            <strong>{{ item.value }}</strong>
-          </div>
-        </div>
-      </article>
-
-      <article class="glass-panel setup-panel">
-        <div class="section-heading">
-          <h2>Automation readiness</h2>
-          <AppStatusPill
-            :label="setup?.readiness.analysis_ready ? 'Ready' : 'Pending'"
-            :tone="setup?.readiness.analysis_ready ? 'success' : 'warning'"
-          />
-        </div>
-        <div class="readiness-list">
-          <div v-for="item in automationItems" :key="item.label" class="readiness-row">
-            <span class="state-dot" :class="`state-dot--${item.tone}`" />
-            <span>{{ item.label }}</span>
-            <strong>{{ item.value }}</strong>
-          </div>
-        </div>
-      </article>
-    </div>
-
-    <div class="setup-grid">
-      <article class="glass-panel setup-panel">
-        <div class="section-heading">
-          <h2>Delivery readiness</h2>
-          <AppStatusPill
-            :label="setup?.readiness.delivery_ready ? 'Ready' : 'Pending'"
-            :tone="setup?.readiness.delivery_ready ? 'success' : 'warning'"
-          />
-        </div>
-        <div class="readiness-list">
-          <div v-for="item in deliveryItems" :key="item.label" class="readiness-row">
-            <span class="state-dot" :class="`state-dot--${item.tone}`" />
-            <span>{{ item.label }}</span>
-            <strong>{{ item.value }}</strong>
-          </div>
-        </div>
-      </article>
-
-      <article class="glass-panel setup-panel">
-        <div class="section-heading">
-          <h2>Configuration summary</h2>
-          <AppStatusPill
-            :label="setup?.readiness.full_workflow_ready ? 'Complete' : 'In progress'"
-            :tone="setup?.readiness.full_workflow_ready ? 'success' : 'warning'"
-          />
-        </div>
-        <div class="readiness-list">
-          <div v-for="item in configurationItems" :key="item.label" class="readiness-row">
-            <span class="state-dot" :class="`state-dot--${item.tone}`" />
-            <span>{{ item.label }}</span>
-            <strong>{{ item.value }}</strong>
-          </div>
-        </div>
-      </article>
-    </div>
   </section>
 </template>

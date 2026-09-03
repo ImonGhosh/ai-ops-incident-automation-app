@@ -42,9 +42,11 @@ from app.services.incident_analysis_service import (
 )
 from app.services.incident_service import (
     create_manual_incident,
+    build_incident_response,
     get_incident,
     get_incident_response,
     list_incident_responses,
+    resolve_incident,
 )
 from app.services.incident_detection_service import detect_loki_incidents
 from app.services.job_service import (
@@ -269,6 +271,17 @@ def get_incident_endpoint(
     if response is None:
         raise _not_found("Incident")
     return response
+
+
+@router.post("/{incident_id}/resolve", response_model=IncidentResponse)
+def resolve_incident_endpoint(
+    incident_id: str,
+    db: Session = Depends(get_db),
+) -> IncidentResponse:
+    incident = get_incident(db, incident_id)
+    if incident is None:
+        raise _not_found("Incident")
+    return build_incident_response(db, resolve_incident(db, incident))
 
 
 @router.post("/{incident_id}/analyze", response_model=IncidentAnalysisTriggerResponse)

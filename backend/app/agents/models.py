@@ -5,8 +5,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from app.schemas.severity import IncidentSeverity
 
-IncidentSeverity = Literal["low", "medium", "high", "critical"]
 AnalysisEvidenceType = Literal["log", "code", "config"]
 
 

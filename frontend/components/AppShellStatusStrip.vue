@@ -42,48 +42,6 @@ const workflowLabel = computed(() => {
     : 'Workflow pending'
 })
 
-const deliveryTone = computed(() => {
-  if (setupState.isError.value) {
-    return 'danger'
-  }
-  if (setupState.isPending.value) {
-    return 'warning'
-  }
-  return setupState.data.value?.readiness.delivery_ready ? 'success' : 'warning'
-})
-
-const deliveryLabel = computed(() => {
-  if (setupState.isPending.value) {
-    return 'Delivery checking'
-  }
-  if (setupState.isError.value) {
-    return 'Delivery unknown'
-  }
-  return setupState.data.value?.readiness.delivery_ready ? 'Delivery ready' : 'Delivery pending'
-})
-
-const processingTone = computed(() => {
-  if (setupState.isError.value) {
-    return 'danger'
-  }
-  if (setupState.isPending.value) {
-    return 'warning'
-  }
-  return setupState.data.value?.readiness.analysis_ready ? 'success' : 'warning'
-})
-
-const processingLabel = computed(() => {
-  if (setupState.isPending.value) {
-    return 'Processing checking'
-  }
-  if (setupState.isError.value) {
-    return 'Processing unknown'
-  }
-  return setupState.data.value?.readiness.analysis_ready
-    ? 'Processing ready'
-    : 'Processing pending'
-})
-
 const isRefreshing = computed(
   () =>
     healthState.isPending.value ||
@@ -107,18 +65,30 @@ onMounted(() => {
     <div class="status-cluster">
       <AppStatusPill :label="backendLabel" :tone="backendTone" />
       <AppStatusPill :label="workflowLabel" :tone="workflowTone" />
-      <AppStatusPill :label="processingLabel" :tone="processingTone" />
-      <AppStatusPill :label="deliveryLabel" :tone="deliveryTone" />
     </div>
 
     <button
-      class="icon-action"
+      class="icon-action status-refresh-button"
       type="button"
       aria-label="Refresh status"
       :disabled="isRefreshing"
       @click="refreshStatus"
     >
-      R
+      <svg
+        aria-hidden="true"
+        class="status-refresh-icon"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="2"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      >
+        <path d="M21 12a9 9 0 0 1-15.5 6.2" />
+        <path d="M3 12A9 9 0 0 1 18.5 5.8" />
+        <path d="M18 2v4h4" />
+        <path d="M6 22v-4H2" />
+      </svg>
     </button>
   </section>
 </template>

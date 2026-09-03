@@ -89,7 +89,6 @@ Required for external delivery:
 Setup completion should be staged, not a single all-or-nothing state:
 
 - Backend reachable.
-- Runtime profile loaded.
 - Repository connection configured.
 - Loki connection configured.
 - Repository snapshot available.
@@ -109,7 +108,7 @@ The main UI must remain fully useful when Development Mode is disabled. It shoul
 Development Mode should be an explicit diagnostic workspace for testers and developers. When enabled, expose a separate navigation tab called `Development Mode` that can show:
 
 - backend health, readiness, and version
-- runtime profile and environment
+- runtime environment
 - queue mode
 - agent runtime
 - storage mode
@@ -124,7 +123,7 @@ Do not let Development Mode become required for normal operation. A user should 
 
 Low-level runtime configuration should still be exposed safely by the backend for Development Mode.
 
-Add an explicit backend runtime profile/status concept, exposed to the frontend through a read-only endpoint such as:
+Add an explicit backend runtime status concept, exposed to the frontend through a read-only endpoint such as:
 
 ```text
 GET /api/v1/runtime/status
@@ -132,7 +131,6 @@ GET /api/v1/runtime/status
 
 The response should let the dashboard show:
 
-- runtime profile, for example `local-dev`
 - queue mode, for example `local`
 - agent runtime, for example `local`
 - storage mode, for example `local`
@@ -143,7 +141,6 @@ The response should let the dashboard show:
 Suggested environment shape:
 
 ```text
-RUNTIME_PROFILE=local-dev
 QUEUE_MODE=local
 AGENT_RUNTIME=local
 STORAGE_MODE=local
@@ -344,27 +341,70 @@ If a dedicated metrics API does not exist yet, compute first-pass metrics client
 
 ## UI Optimization
 
-After the Phase 8 local UI workflow has been validated end to end, keep Phase 8 open for an additional UI polish pass. The goal is to make the dashboard more intuitive, production-like, and easier to scan without changing the underlying backend workflow.
+After end to end, we will do an additional UI polish pass. The goal is to make the dashboard more intuitive, production-like, and easier to scan without changing the underlying backend workflow.
 
-This optimization pass should:
+### UI Sections
 
-- review unintuitive labels, button text, status names, empty states, and helper copy across the main dashboard
-- ground visual refinements in `specifications/design.md` so the UI remains consistent and non-generic
-- keep backend/runtime/worker implementation details inside Development Mode
-- preserve full user value in the primary UI when Development Mode is disabled
-- improve information hierarchy, spacing, section titles, and workflow guidance where the current UI still feels too technical or unclear
-- avoid broad redesigns that would invalidate the already working Phase 8 local test flow
+- **Layout & Navigation:** 
+- **Overview:** 
+- **Setup & Readiness:**
+- **Code Repository:**
+- **Log Incident Detection:**
+- **Incident Queue:**
+- **Metrics Dashboard:**
+- **Runtime Diagnostics:**
 
-### Tab-By-Tab Optimization Tasks
+### Changes specific to "Setup & Readiness" Tab
 
-- **Layout & Navigation:** Polish the app shell, sidebar, top status strip, page headers, navigation labels, and Development Mode toggle so the dashboard feels cohesive, production-like, and easy to orient in.
-- **Overview:** Improve the first screen as an operational command view: readiness, active workflow state, recent incident signal, delivery health, and the next useful action should be clear at a glance.
-- **Setup:** Clarify the staged readiness flow for backend, repository, Loki, repository sync, Slack, and ticketing without exposing secrets or local runtime internals.
-- **Repository:** Make repository connection and sync state easier to scan, with clearer snapshot metadata, sync progress, queued/running/failed states, and an obvious re-sync action.
-- **Detection:** Refine Loki detection controls and results so bounded detection feels like a clear operational workflow that feeds background analysis and delivery.
-- **Incidents:** Optimize the incident table and detail views for triage: stronger filters, clearer severity/status/delivery cues, better summaries, and more readable analysis/evidence sections.
-- **Metrics:** Improve metric hierarchy and chart readability so incident volume, severity, analysis outcomes, and delivery results are understandable without extra interpretation.
-- **Development Mode:** Keep diagnostics useful but isolated: runtime modes, worker notes, IDs, raw job details, and backend status should be available here without leaking into the primary dashboard.
+1. Update the page header to match the Overview pattern:
+   - `Readiness Control`
+   - short muted description below it
+   - remove redundant `Setup` eyebrow
+2. Replace the current six readiness cards with clearer cards:
+   - `System`
+   - `Workflow`
+   - `Code Repository`
+   - `Log Source`
+   - `Repository Snapshot`
+   - `Delivery`
+3. Add short state-specific descriptions to each readiness card.
+4. Ensure the `Workflow` card uses the same `full_workflow_ready` logic as:
+   - top bar `Workflow ready`
+   - Overview `Workflow` card
+5. Replace the confusing `Loading / Pending / Failed / Completed` row with a guided setup progress strip:
+   - `System reachable`
+   - `Repository connected`
+   - `Snapshot synced`
+   - `Log source connected`
+   - `Delivery configured`
+   - `Workflow ready`
+6. Remove the four lower readiness panels:
+   - `Workflow readiness`
+   - `Automation readiness`
+   - `Delivery readiness`
+   - `Configuration summary`
+7. Add one contextual `Readiness Details` panel tied to the selected top readiness card.
+8. Make each readiness card selectable, with `Workflow` selected by default.
+9. Emphasize the main editable setup cards:
+   - rename `GitHub repository connections` to `Code Repository Connection`
+   - rename `Loki log source connections` to `Log Connection`
+   - use subtle accent styling to make them feel primary/actionable
+10. Add log source helper copy:
+    - `Only Loki-compatible log sources are supported currently.`
+11. Add frontend form validation:
+    - required fields
+    - GitHub owner/repo/branch format checks
+    - Loki URL format checks
+    - non-empty LogQL query
+    - clear inline validation messages
+    - disable submit until basic validation passes
+12. Add backend-owned live validation for create flows:
+    - verify GitHub owner/repo exists and branch is accessible
+    - verify Loki-compatible endpoint is reachable
+    - verify Loki credentials are configured and accepted where practical
+    - verify default LogQL query with a safe bounded check
+13. Return stable validation errors from the backend.
+14. Ensure `connection_status = configured` means the connection was validated enough to use, not merely saved.
 
 ## Local Test Flow
 
