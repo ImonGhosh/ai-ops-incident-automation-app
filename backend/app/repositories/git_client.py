@@ -5,6 +5,8 @@ import shutil
 import subprocess
 
 GITHUB_REPOSITORY_PART_PATTERN = re.compile(r"^[A-Za-z0-9_.-]+$")
+GIT_BRANCH_NAME_PATTERN = re.compile(r"^[A-Za-z0-9._/-]+$")
+GIT_COMMIT_SHA_PATTERN = re.compile(r"^[0-9a-fA-F]{40}(?:[0-9a-fA-F]{24})?$")
 
 
 class GitClientError(RuntimeError):
@@ -33,6 +35,39 @@ def validate_github_repository_part(value: str, field_name: str) -> str:
     return value
 
 
+def validate_git_branch_name(branch: str) -> str:
+    if not branch:
+        raise GitClientError("Git branch must not be empty.")
+    if branch != branch.strip():
+        raise GitClientError("Git branch must not contain surrounding whitespace.")
+    if branch.startswith("-"):
+        raise GitClientError("Git branch must not start with '-'.")
+    if branch.startswith("refs/"):
+        raise GitClientError("Git branch must be a branch name, not a full ref.")
+    if branch.startswith("/") or branch.endswith("/"):
+        raise GitClientError("Git branch must not start or end with '/'.")
+    if branch.endswith("."):
+        raise GitClientError("Git branch must not end with '.'.")
+    if ".." in branch or "//" in branch or "@{" in branch:
+        raise GitClientError("Git branch contains unsupported sequences.")
+    if branch == "@":
+        raise GitClientError("Git branch must not be '@'.")
+    if not GIT_BRANCH_NAME_PATTERN.fullmatch(branch):
+        raise GitClientError("Git branch contains unsupported characters.")
+
+    for part in branch.split("/"):
+        if part in {"", ".", ".."}:
+            raise GitClientError("Git branch contains an invalid path component.")
+        if part.startswith("."):
+            raise GitClientError("Git branch components must not start with '.'.")
+        if part.startswith("-"):
+            raise GitClientError("Git branch components must not start with '-'.")
+        if part.endswith(".lock"):
+            raise GitClientError("Git branch components must not end with '.lock'.")
+
+    return branch
+
+
 class LocalGitClient:
     def __init__(
         self,
@@ -43,13 +78,14 @@ class LocalGitClient:
         self.timeout_seconds = timeout_seconds
 
     def clone(self, clone_url: str, worktree_path: Path, branch: str) -> None:
+        safe_branch = validate_git_branch_name(branch)
         worktree_parent = worktree_path.parent
         worktree_parent.mkdir(parents=True, exist_ok=True)
         self._run(
             [
                 "clone",
                 "--branch",
-                branch,
+                safe_branch,
                 "--single-branch",
                 clone_url,
                 str(worktree_path),
@@ -60,14 +96,15 @@ class LocalGitClient:
         self._run(["-C", str(worktree_path), "fetch", "--prune", "origin"])
 
     def checkout_branch(self, worktree_path: Path, branch: str) -> None:
+        safe_branch = validate_git_branch_name(branch)
         self._run(
             [
                 "-C",
                 str(worktree_path),
                 "checkout",
                 "-B",
-                branch,
-                f"origin/{branch}",
+                safe_branch,
+                f"origin/{safe_branch}",
             ]
         )
 
@@ -75,12 +112,29 @@ class LocalGitClient:
         result = self._run(["-C", str(worktree_path), "rev-parse", "HEAD"])
         return result.stdout.strip().lower()
 
+    def remote_branch_head_sha(self, clone_url: str, branch: str) -> str:
+        safe_branch = validate_git_branch_name(branch)
+        remote_ref = f"refs/heads/{safe_branch}"
+        result = self._run(["ls-remote", "--heads", clone_url, remote_ref])
+        output = result.stdout.strip()
+        if not output:
+            raise GitClientError(f"Remote branch was not found: {safe_branch}")
+
+        first_line = output.splitlines()[0]
+        commit_sha = first_line.split(maxsplit=1)[0].strip()
+        if not GIT_COMMIT_SHA_PATTERN.fullmatch(commit_sha):
+            raise GitClientError(
+                f"Remote branch returned an invalid commit SHA: {safe_branch}"
+            )
+        return commit_sha.lower()
+
     def sync_worktree(self, clone_url: str, worktree_path: Path, branch: str) -> str:
+        safe_branch = validate_git_branch_name(branch)
         if self._is_git_worktree(worktree_path):
             self.fetch(worktree_path)
-            self.checkout_branch(worktree_path, branch)
+            self.checkout_branch(worktree_path, safe_branch)
         else:
-            self.clone(clone_url, worktree_path, branch)
+            self.clone(clone_url, worktree_path, safe_branch)
         return self.current_commit_sha(worktree_path)
 
     def export_snapshot(self, worktree_path: Path, snapshot_path: Path) -> None:

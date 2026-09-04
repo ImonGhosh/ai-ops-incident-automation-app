@@ -45,7 +45,7 @@ The project also now has a backend control plane under `ai-ops-incident-automati
 
 The completed Phase 6-8 milestone added fake/test delivery adapters, real development Slack delivery, GitHub Issues ticket creation, durable delivery records, idempotency, worker/API delivery entry points, dashboard-ready delivery state on incident responses, and a polished Nuxt/Vue TypeScript desktop dashboard for local workflow testing. The system has been manually validated against a real development Slack channel and a real GitHub issue target.
 
-The next priority is Phase 9: add authentication, tenancy, and backend-owned UI-driven integration authorization before the backend is deployed remotely.
+The next priority is Phase 8.1: add automatic repository sync triggering when new Git commits are detected. Phase 9 will then add authentication, tenancy, and backend-owned UI-driven integration authorization before the backend is deployed remotely.
 
 Local development should continue proving the full behavior using:
 
@@ -640,7 +640,7 @@ Nuxt dashboard
 
 Manual buttons remain available, but the intended product behavior is automatic after setup. Once workers are configured and running, new Loki detections should progress through analysis and delivery without extra user action.
 
-Automatic repository sync on new commits is intentionally deferred. Phase 8 only needs a clear user-triggered re-sync action.
+Automatic repository sync on new commits is intentionally deferred to Phase 8.1. Phase 8 only needs a clear user-triggered re-sync action.
 
 ### Expected Outcome
 
@@ -665,9 +665,50 @@ The completed dashboard includes:
 
 Phase 8 also added support for resolving incidents, normalizing severity/status display values, removing the unused runtime label, and exposing worker mode through backend configuration.
 
+## Phase 8.1: Automatic Repository Sync Trigger
+
+Add a focused worker capability that keeps the configured repository snapshot current when new Git commits are detected. This phase bridges the completed local dashboard workflow and the later production authorization/deployment phases by removing the need for users to manually re-sync after every repository change.
+
+For now, the application supports one active repository connection. Multi-repository watching is intentionally deferred until project/tenant scoping is introduced later.
+
+### Goals
+
+- Create a new worker that checks the configured GitHub repository connection for new commits.
+- Compare the latest remote commit on the configured branch with the latest stored repository snapshot.
+- Trigger the existing repository sync flow automatically when a newer commit is detected.
+- Reuse the existing repository sync endpoint/service and queued job model instead of creating a parallel sync path.
+- Avoid duplicate sync jobs for the configured repository while a sync is already queued or running.
+- Record enough job/status information for the Code Repository screen and Runtime Diagnostics screen to show automatic sync activity clearly.
+- Add safe polling controls for local development, such as interval, one-shot mode, and graceful shutdown behavior.
+- Keep the design compatible with a later production implementation that may use GitHub webhooks, EventBridge, scheduled Lambda, or another cloud trigger source.
+- Add tests for commit detection, no-op behavior when the repository is already current, automatic sync job creation, duplicate-job prevention, and worker error handling.
+
+### Local Worker Model
+
+Phase 8.1 adds one more background worker to the local model:
+
+```text
+Nuxt dashboard
+  -> local FastAPI backend
+      -> local queue mode records jobs
+      -> terminal-run repository commit watcher
+          -> detects newer GitHub branch head
+          -> triggers repository sync job
+      -> terminal-run repo sync worker
+      -> terminal-run Loki poll worker, when automated detection is desired locally
+      -> terminal-run incident analysis worker
+      -> terminal-run incident delivery worker
+```
+
+The dashboard should continue to treat repository sync as background automation. Manual re-sync remains available as an explicit fallback/debug action.
+
+### Expected Outcome
+
+When a configured repository receives a new commit on its tracked branch, the application detects the change and queues a repository sync automatically. The latest repository snapshot is updated without requiring the user to press `Re-sync`, and the existing Repository screen reflects the resulting sync state.
+
 ## Phase 9: Authentication, Tenancy, And UI-Driven Authorization
 
-Add the security and connection lifecycle layer required before the backend is deployed as a remotely reachable production service. This phase turns local `.env`-driven setup into backend-owned UI-driven authorization flows wherever possible.
+Add the security and connection lifecycle layer required before the backend is deployed as a remotely reachable production service. This phase follows the automatic repository sync trigger work and turns local `.env`-driven setup into backend-owned UI-driven authorization flows wherever possible.
 
 ### Goals
 
@@ -866,6 +907,7 @@ The local system is considered ready for AWS deployment only when these pass:
 - Backend runs locally with SQLite.
 - Backend can create GitHub and Loki connection records.
 - Backend can sync the demo repo into `runtime/repos`.
+- Repository commit watcher can detect a newer configured branch head and queue repository sync automatically.
 - Local queue mode records repository sync and incident jobs, with the same message contracts used for SQS later.
 - Backend can trigger incident detection from Loki logs.
 - Backend can detect incidents from Grafana Cloud Loki through `/api/v1/incidents/detect/loki`.

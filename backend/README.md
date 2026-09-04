@@ -13,6 +13,7 @@ This backend currently supports:
 - SQS-backed job message adapter
 - repository sync job creation
 - local repository sync worker
+- local repository commit watcher worker
 - local repository snapshot inspection utilities
 - manual incident trigger job creation
 - Grafana Cloud Loki range queries
@@ -410,6 +411,18 @@ cd C:\IMON\Masters\Self-Learning\ai-ops-incident-automation\ai-ops-incident-auto
 .venv\Scripts\python.exe -m app.workers.repo_sync_worker --job-id {job_id}
 ```
 
+Process the next queued sync job without copying a job ID:
+
+```powershell
+.\.venv\Scripts\python.exe -m app.workers.repo_sync_worker --once
+```
+
+Continuous repo sync worker mode:
+
+```powershell
+.\.venv\Scripts\python.exe -m app.workers.repo_sync_worker --loop --interval-seconds 10
+```
+
 Successful local sync creates:
 
 ```text
@@ -554,6 +567,52 @@ backend/local_testing.ipynb
 ```
 
 The notebook includes cells for API sync, direct local sync processing, repository inspection endpoints, Grafana Cloud Loki probing, Loki detection API testing, incident analysis, Slack/GitHub delivery smoke testing, runtime evidence inspection, SQLite table inspection, and a guarded local table cleanup cell.
+
+## Local Repository Commit Watcher Smoke Test
+
+Use this sequence to validate automatic repository sync triggering for the single configured repository.
+
+The commit watcher does not clone or fetch repository contents itself. It checks the configured branch head with Git, compares it with the latest completed snapshot, and queues a normal `repo_sync` job when sync is needed. The existing repo sync worker still processes the queued job.
+
+1. Start the backend from `backend/`.
+2. Create or reuse one configured GitHub repository connection.
+3. Run the commit watcher once to check the active repository.
+4. If the watcher queues a sync job, process that job with the repo sync worker.
+5. Push a new commit to the configured branch.
+6. Run the watcher again, or run it in polling mode.
+7. Confirm a new `repo_sync` job is queued and the repository snapshot updates after the sync worker runs.
+
+One-shot mode:
+
+```powershell
+.\.venv\Scripts\python.exe -m app.workers.repository_commit_watcher --once
+```
+
+Focused repository override for local testing:
+
+```powershell
+.\.venv\Scripts\python.exe -m app.workers.repository_commit_watcher --repository-id {repo_id} --once
+```
+
+Polling mode:
+
+```powershell
+.\.venv\Scripts\python.exe -m app.workers.repository_commit_watcher --interval-seconds 60
+```
+
+Run this beside the continuous repo sync worker when you want new commits to be detected and synced without manually copying job IDs:
+
+```powershell
+.\.venv\Scripts\python.exe -m app.workers.repo_sync_worker --loop --interval-seconds 10
+```
+
+Scripted polling check:
+
+```powershell
+.\.venv\Scripts\python.exe -m app.workers.repository_commit_watcher --interval-seconds 60 --max-iterations 3
+```
+
+The worker prints JSON for each scan, including status, repository ID/name, branch, latest snapshot commit, remote commit, queued sync job ID, active sync job ID, and any error message.
 
 ## Local Loki Detection Smoke Test
 
@@ -758,6 +817,7 @@ Implemented:
 - SQS queue adapter
 - job service
 - repository sync job API and local sync worker
+- repository commit watcher worker for automatic sync triggering
 - repository snapshot inspection utilities
 - Loki query client
 - log normalization

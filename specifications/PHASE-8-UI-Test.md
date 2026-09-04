@@ -12,6 +12,7 @@ Stop any running local processes first:
 - Grafana Alloy
 - AI-Ops FastAPI backend
 - Nuxt dashboard
+- repository commit watcher worker
 - repo sync worker
 - Loki poll worker
 - incident analysis worker
@@ -135,7 +136,7 @@ Inspect:
 - delivery readiness shows fake or real mode clearly
 - full workflow is not ready yet until repository sync succeeds
 
-## 6. Repository Sync
+## 6. Repository Sync And Commit Watcher
 
 Go to `Repository`.
 
@@ -167,9 +168,48 @@ Inspect:
 - branch and commit metadata are shown
 - setup readiness now treats repository context as available
 
+Now validate automatic repository sync triggering.
+
+The application currently supports one active repository connection. The repository commit watcher should inspect that configured repository, compare the remote branch head with the latest completed snapshot, and queue a normal `repo_sync` job only when sync is needed.
+
+Terminal 6, run the repository commit watcher once:
+
+```powershell
+cd C:\IMON\Masters\Self-Learning\ai-ops-incident-automation\ai-ops-incident-automation-app\backend
+.\.venv\Scripts\python.exe -m app.workers.repository_commit_watcher --once
+```
+
+Inspect:
+
+- if the repository is already current, worker JSON shows `status = current`
+- no duplicate `repo_sync` job is created when the latest snapshot matches the remote branch head
+- if no completed snapshot exists, worker JSON shows `status = sync_queued`
+- if a new commit exists on the configured branch, worker JSON shows `status = sync_queued` and includes `sync_job_id`
+- if a sync job is already queued or running, worker JSON shows `status = sync_already_active`
+
+Optional focused override, using the repository ID copied from Development Mode:
+
+```powershell
+.\.venv\Scripts\python.exe -m app.workers.repository_commit_watcher --repository-id <repo_connection_id> --once
+```
+
+When the watcher queues a sync job, process that job with the existing repo sync worker:
+
+```powershell
+.\.venv\Scripts\python.exe -m app.workers.repo_sync_worker --job-id <repo_sync_job_id>
+```
+
+Return to `Repository` and refresh.
+
+Inspect:
+
+- latest sync status is completed
+- current snapshot commit matches the commit detected by the watcher
+- repository sync still appears in the UI as background automation
+
 ## 7. Generate Demo Errors
 
-Terminal 6, generate finite error traffic:
+Terminal 7, generate finite error traffic:
 
 ```powershell
 cd C:\IMON\Masters\Self-Learning\ai-ops-incident-automation\demo_order_service
@@ -237,7 +277,7 @@ Before running the worker, inspect the incident detail page:
 - incident metadata and log evidence summary are visible
 - manual retry/debug controls are present but not dominant
 
-Terminal 7, process one queued analysis job:
+Terminal 8, process one queued analysis job:
 
 ```powershell
 cd C:\IMON\Masters\Self-Learning\ai-ops-incident-automation\ai-ops-incident-automation-app\backend
@@ -259,7 +299,7 @@ Before running the worker, inspect:
 - delivery section shows queued or pending state
 - Slack and ticket targets are understandable without exposing secret values
 
-Terminal 8, process one queued delivery job:
+Terminal 9, process one queued delivery job:
 
 ```powershell
 cd C:\IMON\Masters\Self-Learning\ai-ops-incident-automation\ai-ops-incident-automation-app\backend
@@ -316,6 +356,20 @@ Use this variant when you want to watch the UI update while background processin
 
 Start these after setup and repository sync are complete:
 
+Repository commit watcher:
+
+```powershell
+cd C:\IMON\Masters\Self-Learning\ai-ops-incident-automation\ai-ops-incident-automation-app\backend
+.\.venv\Scripts\python.exe -m app.workers.repository_commit_watcher --interval-seconds 60
+```
+
+Repository sync worker:
+
+```powershell
+cd C:\IMON\Masters\Self-Learning\ai-ops-incident-automation\ai-ops-incident-automation-app\backend
+.\.venv\Scripts\python.exe -m app.workers.repo_sync_worker --loop --interval-seconds 10
+```
+
 ```powershell
 cd C:\IMON\Masters\Self-Learning\ai-ops-incident-automation\ai-ops-incident-automation-app\backend
 .\.venv\Scripts\python.exe -m app.workers.incident_analysis_worker --loop --interval-seconds 10
@@ -340,7 +394,7 @@ cd C:\IMON\Masters\Self-Learning\ai-ops-incident-automation\ai-ops-incident-auto
   --loop
 ```
 
-With continuous workers running, generate demo errors and inspect that incidents progress through detection, analysis, and delivery without using incident-level retry buttons.
+With continuous workers running, push a new commit or generate demo errors and inspect that repository sync plus incidents progress through background automation without using manual retry buttons except for debugging.
 
 ## 15. Pass Criteria
 
@@ -349,6 +403,9 @@ The local UI test passes when:
 - clean slate starts with no prior connections, jobs, incidents, or snapshots
 - setup can create repository and Loki connections
 - repository sync completes after running the repo sync worker
+- repository commit watcher reports `current` when no new commit exists
+- repository commit watcher queues a normal `repo_sync` job when a new commit exists
+- repository commit watcher does not create duplicate sync jobs while one is queued or running
 - demo errors reach Loki and detection finds them
 - incident list and incident detail show the detected incident
 - analysis completes after the analysis worker runs
@@ -361,6 +418,8 @@ The local UI test passes when:
 - If `/health` looks wrong, confirm the dashboard points to the AI-Ops backend on `8001`, not the demo service on `8000`.
 - If CORS fails, add the Nuxt origin to `CORS_ALLOWED_ORIGINS` and restart the backend.
 - If repo sync fails, confirm the GitHub connection points to a reachable public repository and branch.
+- If the commit watcher queues nothing, confirm the remote branch has a newer commit than the latest completed snapshot and no sync job is already queued or running.
+- If the commit watcher fails, confirm Git is installed, the repository URL is reachable, and the configured branch name is valid.
 - If detection finds no logs, confirm Alloy is running and Grafana Explore shows matching logs for the same recent time window.
 - If analysis fails, confirm `AGENT_MODEL_API_KEY` is set and the backend was restarted after `.env` changes.
 - If delivery is skipped, confirm fake or real delivery mode is intentional.

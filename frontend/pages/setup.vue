@@ -823,7 +823,7 @@ onMounted(() => {
         <button
           class="button-primary connection-submit"
           type="submit"
-          :disabled="!canCreateGitHubConnection"
+          :disabled="!canCreateGitHubConnection"s
         >
           {{ isCreatingGitHub ? 'Saving' : 'Save repository' }}
         </button>

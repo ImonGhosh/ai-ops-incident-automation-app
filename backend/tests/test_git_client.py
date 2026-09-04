@@ -7,6 +7,7 @@ from app.repositories.git_client import (
     GitClientError,
     LocalGitClient,
     build_github_clone_url,
+    validate_git_branch_name,
 )
 
 
@@ -96,6 +97,23 @@ def test_git_client_clones_fetches_checkouts_and_resolves_commit(tmp_path):
     assert (worktree / "requirements.txt").read_text(encoding="utf-8") == "fastapi\n"
 
 
+def test_git_client_resolves_remote_branch_head(tmp_path):
+    _, remote, expected_commit_sha = create_source_repository(tmp_path)
+    client = LocalGitClient()
+
+    commit_sha = client.remote_branch_head_sha(str(remote), "main")
+
+    assert commit_sha == expected_commit_sha
+
+
+def test_git_client_remote_branch_head_raises_for_missing_branch(tmp_path):
+    _, remote, _ = create_source_repository(tmp_path)
+    client = LocalGitClient()
+
+    with pytest.raises(GitClientError, match="Remote branch was not found"):
+        client.remote_branch_head_sha(str(remote), "missing-branch")
+
+
 def test_git_client_exports_snapshot_without_git_directory(tmp_path):
     _, remote, commit_sha = create_source_repository(tmp_path)
     worktree = tmp_path / "runtime" / "repos" / "repo-123" / "work"
@@ -134,3 +152,52 @@ def test_git_client_missing_branch_raises_clear_error(tmp_path):
 
     with pytest.raises(GitClientError, match="Git command failed"):
         client.sync_worktree(str(remote), worktree, "missing-branch")
+
+
+@pytest.mark.parametrize(
+    "branch",
+    [
+        "",
+        " feature/main",
+        "feature/main ",
+        "-main",
+        "refs/heads/main",
+        "/main",
+        "main/",
+        "feature//main",
+        "feature..main",
+        "feature@{main",
+        "@",
+        "feature main",
+        "feature:main",
+        "feature\\main",
+        ".hidden",
+        "feature/.hidden",
+        "feature/-main",
+        "feature/main.lock",
+        "main.",
+    ],
+)
+def test_validate_git_branch_name_rejects_unsafe_branch_names(branch: str):
+    with pytest.raises(GitClientError):
+        validate_git_branch_name(branch)
+
+
+@pytest.mark.parametrize(
+    "branch",
+    [
+        "main",
+        "feature/test",
+        "release/2026.09",
+        "bugfix_issue-123",
+    ],
+)
+def test_validate_git_branch_name_allows_expected_branch_names(branch: str):
+    assert validate_git_branch_name(branch) == branch
+
+
+def test_git_client_validates_branch_before_running_remote_lookup(tmp_path):
+    client = LocalGitClient(git_executable="missing-git-executable")
+
+    with pytest.raises(GitClientError, match="unsupported characters"):
+        client.remote_branch_head_sha(str(tmp_path / "missing.git"), "bad branch")
