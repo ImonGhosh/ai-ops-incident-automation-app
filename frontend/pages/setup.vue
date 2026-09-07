@@ -3,6 +3,7 @@ import { computed, onMounted, ref } from 'vue'
 import type {
   GitHubConnectionResponse,
   HealthResponse,
+  LokiDetectionMode,
   LokiConnectionResponse,
   ReadinessResponse,
   SetupStatusResponse
@@ -34,6 +35,12 @@ type ReadinessDetailItem = {
 
 type ConnectionValidationErrors = Record<string, string>
 
+type LokiDetectionModeOption = {
+  value: LokiDetectionMode
+  label: string
+  description: string
+}
+
 const backend = useBackendApi()
 const healthState = useClientAsyncState<HealthResponse>()
 const readinessState = useClientAsyncState<ReadinessResponse>()
@@ -42,6 +49,7 @@ const githubConnectionsState = useClientAsyncState<GitHubConnectionResponse[]>()
 const createGitHubState = useClientAsyncState<GitHubConnectionResponse>()
 const lokiConnectionsState = useClientAsyncState<LokiConnectionResponse[]>()
 const createLokiState = useClientAsyncState<LokiConnectionResponse>()
+const updateLokiState = useClientAsyncState<LokiConnectionResponse>()
 
 const githubName = ref('')
 const githubOwner = ref('')
@@ -49,9 +57,27 @@ const githubRepo = ref('')
 const githubDefaultBranch = ref('main')
 const lokiName = ref('')
 const lokiBaseUrl = ref('')
-const lokiDefaultQuery = ref('{service_name="demo-order-service"}')
+const lokiDefaultQuery = ref('')
+const lokiDefaultDetectionMode = ref<LokiDetectionMode>('query_plus_heuristics')
 const lokiEnvironment = ref('development')
+const showLokiQueryHelp = ref(false)
+const editingLokiConnectionId = ref<string | null>(null)
+const editLokiDefaultQuery = ref('')
+const editLokiDefaultDetectionMode = ref<LokiDetectionMode>('query_plus_heuristics')
 const expandedReadinessKey = ref<ReadinessCardKey | null>(null)
+
+const lokiDetectionModeOptions: LokiDetectionModeOption[] = [
+  {
+    value: 'query_plus_heuristics',
+    label: 'Detect failures',
+    description: 'Uses the default query, then keeps failure-like logs for incident detection.'
+  },
+  {
+    value: 'query_only',
+    label: 'Use exact query',
+    description: 'Uses every log matching the default query as incident evidence.'
+  }
+]
 
 const isRefreshing = computed(
   () =>
@@ -67,6 +93,7 @@ const githubConnections = computed(() => githubConnectionsState.data.value ?? []
 const lokiConnections = computed(() => lokiConnectionsState.data.value ?? [])
 const isCreatingGitHub = computed(() => createGitHubState.isPending.value)
 const isCreatingLoki = computed(() => createLokiState.isPending.value)
+const isUpdatingLoki = computed(() => updateLokiState.isPending.value)
 
 const githubValidationErrors = computed<ConnectionValidationErrors>(() => {
   const errors: ConnectionValidationErrors = {}
@@ -136,6 +163,19 @@ const lokiValidationErrors = computed<ConnectionValidationErrors>(() => {
   return errors
 })
 
+const lokiEditValidationErrors = computed<ConnectionValidationErrors>(() => {
+  const errors: ConnectionValidationErrors = {}
+  const query = editLokiDefaultQuery.value.trim()
+
+  if (!query) {
+    errors.query = 'Default LogQL query is required.'
+  } else if (!isLikelyLogQlSelector(query)) {
+    errors.query = 'Use a Loki label selector such as {service_name="demo-order-service"}.'
+  }
+
+  return errors
+})
+
 const shouldShowGitHubValidation = computed(
   () =>
     githubName.value.trim().length > 0 ||
@@ -148,7 +188,8 @@ const shouldShowLokiValidation = computed(
   () =>
     lokiName.value.trim().length > 0 ||
     lokiBaseUrl.value.trim().length > 0 ||
-    lokiDefaultQuery.value.trim() !== '{service_name="demo-order-service"}' ||
+    lokiDefaultQuery.value.trim().length > 0 ||
+    lokiDefaultDetectionMode.value !== 'query_plus_heuristics' ||
     lokiEnvironment.value.trim() !== 'development'
 )
 
@@ -162,6 +203,13 @@ const canCreateLokiConnection = computed(
   () =>
     Object.keys(lokiValidationErrors.value).length === 0 &&
     !isCreatingLoki.value
+)
+
+const canUpdateLokiDefaults = computed(
+  () =>
+    Boolean(editingLokiConnectionId.value) &&
+    Object.keys(lokiEditValidationErrors.value).length === 0 &&
+    !isUpdatingLoki.value
 )
 
 const pageTone = computed(() => {
@@ -180,6 +228,13 @@ const pageStatusLabel = computed(() => {
   }
   return setup.value?.readiness.full_workflow_ready ? 'Workflow ready' : 'Workflow pending'
 })
+
+const selectedLokiDetectionMode = computed(
+  () =>
+    lokiDetectionModeOptions.find(
+      (option) => option.value === lokiDefaultDetectionMode.value
+    ) ?? lokiDetectionModeOptions[0]
+)
 
 const readinessItems = computed<ReadinessItem[]>(() => {
   const current = setup.value
@@ -526,6 +581,7 @@ async function createLokiConnection() {
       name: lokiName.value.trim(),
       base_url: lokiBaseUrl.value.trim(),
       default_query: lokiDefaultQuery.value.trim(),
+      default_detection_mode: lokiDefaultDetectionMode.value,
       environment: lokiEnvironment.value.trim() || undefined
     })
   )
@@ -536,8 +592,45 @@ async function createLokiConnection() {
 
   lokiName.value = ''
   lokiBaseUrl.value = ''
-  lokiDefaultQuery.value = created.default_query || '{service_name="demo-order-service"}'
+  lokiDefaultQuery.value = ''
+  lokiDefaultDetectionMode.value = created.default_detection_mode || 'query_plus_heuristics'
   lokiEnvironment.value = created.environment || 'development'
+  await refreshSetup()
+}
+
+function startEditLokiDefaults(connection: LokiConnectionResponse) {
+  updateLokiState.reset()
+  editingLokiConnectionId.value = connection.id
+  editLokiDefaultQuery.value = connection.default_query
+  editLokiDefaultDetectionMode.value =
+    connection.default_detection_mode || 'query_plus_heuristics'
+}
+
+function cancelEditLokiDefaults() {
+  updateLokiState.reset()
+  editingLokiConnectionId.value = null
+  editLokiDefaultQuery.value = ''
+  editLokiDefaultDetectionMode.value = 'query_plus_heuristics'
+}
+
+async function saveLokiDefaults() {
+  const connectionId = editingLokiConnectionId.value
+  if (!connectionId || !canUpdateLokiDefaults.value) {
+    return
+  }
+
+  const updated = await updateLokiState.execute(() =>
+    backend.updateLokiConnectionDefaults(connectionId, {
+      default_query: editLokiDefaultQuery.value.trim(),
+      default_detection_mode: editLokiDefaultDetectionMode.value
+    })
+  )
+
+  if (!updated) {
+    return
+  }
+
+  cancelEditLokiDefaults()
   await refreshSetup()
 }
 
@@ -634,6 +727,13 @@ function jobTone(status?: string | null): ReadinessTone {
 
 function shortCommit(commitSha?: string | null): string | null {
   return commitSha ? commitSha.slice(0, 12) : null
+}
+
+function lokiDetectionModeLabel(mode?: LokiDetectionMode | null): string {
+  return (
+    lokiDetectionModeOptions.find((option) => option.value === mode)?.label ??
+    'Detect failures'
+  )
 }
 
 function formatConnectionDate(value: string): string {
@@ -922,18 +1022,56 @@ onMounted(() => {
             {{ lokiValidationErrors.environment }}
           </small>
         </label>
-        <label class="form-field form-field--query">
-          <span>Default LogQL query</span>
+        <div class="form-field form-field--query form-field--has-popover">
+          <div class="form-label-row">
+            <label for="loki-default-query">Default LogQL query</label>
+            <button
+              class="form-info-button"
+              type="button"
+              aria-label="Show default LogQL query guidance"
+              :aria-expanded="showLokiQueryHelp"
+              aria-controls="loki-query-help"
+              @click="showLokiQueryHelp = !showLokiQueryHelp"
+            >
+              i
+            </button>
+          </div>
           <textarea
+            id="loki-default-query"
+            class="logql-query-input"
             v-model="lokiDefaultQuery"
             rows="2"
             autocomplete="off"
-            placeholder="{service_name=&quot;demo-order-service&quot;}"
+            placeholder="e.g. {service=&quot;demo-service&quot;, environment=&quot;local&quot;}"
             :aria-invalid="Boolean(shouldShowLokiValidation && lokiValidationErrors.query)"
           />
+          <div
+            v-if="showLokiQueryHelp"
+            id="loki-query-help"
+            class="form-info-popover"
+            role="dialog"
+            aria-label="Default LogQL query guidance"
+          >
+            Check the labels attached to your Loki streams, especially the service and
+            environment labels. For service name x and environment y, use a selector like
+            <code>{service=&quot;x&quot;, environment=&quot;y&quot;}</code>.
+          </div>
           <small v-if="shouldShowLokiValidation && lokiValidationErrors.query" class="form-error">
             {{ lokiValidationErrors.query }}
           </small>
+        </div>
+        <label class="form-field">
+          <span>Scan mode</span>
+          <select v-model="lokiDefaultDetectionMode">
+            <option
+              v-for="option in lokiDetectionModeOptions"
+              :key="option.value"
+              :value="option.value"
+            >
+              {{ option.label }}
+            </option>
+          </select>
+          <small class="form-helper">{{ selectedLokiDetectionMode.description }}</small>
         </label>
         <button
           class="button-primary connection-submit"
@@ -959,18 +1097,22 @@ onMounted(() => {
           No log connections yet.
         </div>
         <template v-else>
-          <div
+          <template
             v-for="connection in lokiConnections"
             :key="connection.id"
-            class="connection-row connection-row--loki"
           >
+            <div class="connection-row connection-row--loki">
             <div>
               <strong>{{ connection.name }}</strong>
               <span>{{ connection.base_url }}</span>
             </div>
             <div>
-              <span>Environment</span>
-              <strong>{{ connection.environment }}</strong>
+              <span>Default Query</span>
+              <code class="connection-query">{{ connection.default_query }}</code>
+            </div>
+            <div>
+              <span>Scan Mode</span>
+              <strong>{{ lokiDetectionModeLabel(connection.default_detection_mode) }}</strong>
             </div>
             <div>
               <span>Status</span>
@@ -980,7 +1122,74 @@ onMounted(() => {
               <span>Updated</span>
               <strong>{{ formatConnectionDate(connection.updated_at) }}</strong>
             </div>
-          </div>
+            <div class="connection-actions">
+              <button
+                class="button-secondary button-compact"
+                type="button"
+                :disabled="isUpdatingLoki"
+                @click="startEditLokiDefaults(connection)"
+              >
+                Edit
+              </button>
+            </div>
+            </div>
+
+            <form
+              v-if="editingLokiConnectionId === connection.id"
+              class="connection-edit-form"
+              @submit.prevent="saveLokiDefaults"
+            >
+              <label class="form-field form-field--query">
+                <span>Default Query</span>
+                <textarea
+                  v-model="editLokiDefaultQuery"
+                  class="logql-query-input"
+                  rows="2"
+                  autocomplete="off"
+                  placeholder="e.g. {service=&quot;demo-service&quot;, environment=&quot;local&quot;}"
+                  :aria-invalid="Boolean(lokiEditValidationErrors.query)"
+                />
+                <small v-if="lokiEditValidationErrors.query" class="form-error">
+                  {{ lokiEditValidationErrors.query }}
+                </small>
+              </label>
+              <label class="form-field">
+                <span>Scan Mode</span>
+                <select v-model="editLokiDefaultDetectionMode">
+                  <option
+                    v-for="option in lokiDetectionModeOptions"
+                    :key="option.value"
+                    :value="option.value"
+                  >
+                    {{ option.label }}
+                  </option>
+                </select>
+                <small class="form-helper">
+                  {{ lokiDetectionModeOptions.find((option) => option.value === editLokiDefaultDetectionMode)?.description }}
+                </small>
+              </label>
+              <div class="connection-edit-actions">
+                <button
+                  class="button-primary button-compact"
+                  type="submit"
+                  :disabled="!canUpdateLokiDefaults"
+                >
+                  {{ isUpdatingLoki ? 'Saving' : 'Save' }}
+                </button>
+                <button
+                  class="button-secondary button-compact"
+                  type="button"
+                  :disabled="isUpdatingLoki"
+                  @click="cancelEditLokiDefaults"
+                >
+                  Cancel
+                </button>
+              </div>
+              <div v-if="updateLokiState.error.value" class="inline-error connection-edit-error">
+                {{ updateLokiState.error.value.message }}
+              </div>
+            </form>
+          </template>
         </template>
       </div>
     </article>

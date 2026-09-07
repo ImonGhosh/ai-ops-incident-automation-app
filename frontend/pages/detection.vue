@@ -159,6 +159,9 @@ async function refreshSetup() {
   if (loaded?.loki?.default_query && query.value.trim().length === 0) {
     query.value = loaded.loki.default_query
   }
+  if (loaded?.loki?.default_detection_mode) {
+    detectionMode.value = loaded.loki.default_detection_mode
+  }
 }
 
 async function runDetection() {

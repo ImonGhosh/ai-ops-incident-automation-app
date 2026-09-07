@@ -506,6 +506,15 @@ h2 {
   white-space: nowrap;
 }
 
+.repository-sync-button {
+  min-height: 40px;
+  min-width: 172px;
+  border-color: rgba(255, 204, 0, 0.92);
+  box-shadow: 0 10px 24px rgba(202, 145, 0, 0.18);
+  font-size: 13px;
+  padding-inline: 18px;
+}
+
 .external-link-icon {
   width: 14px;
   height: 14px;
@@ -1105,7 +1114,12 @@ h2 {
 }
 
 .connection-form--loki {
-  grid-template-columns: minmax(160px, 0.85fr) minmax(220px, 1.25fr) minmax(120px, 0.7fr) minmax(240px, 1.45fr) auto;
+  grid-template-columns: minmax(150px, 0.8fr) minmax(200px, 1.1fr) minmax(120px, 0.65fr) minmax(240px, 1.35fr) minmax(180px, 0.95fr) auto;
+  align-items: start;
+}
+
+.connection-form--loki .connection-submit {
+  margin-top: 26px;
 }
 
 .form-field {
@@ -1114,10 +1128,48 @@ h2 {
   min-width: 0;
 }
 
-.form-field span {
+.form-field--has-popover {
+  position: relative;
+}
+
+.form-field span,
+.form-label-row label {
   color: var(--color-ink-muted);
   font-size: 12px;
   font-weight: 600;
+}
+
+.form-label-row {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.form-info-button {
+  display: inline-grid;
+  width: 22px;
+  height: 22px;
+  flex: 0 0 auto;
+  place-items: center;
+  border: 1px solid rgba(36, 120, 212, 0.3);
+  border-radius: 999px;
+  background: rgba(36, 120, 212, 0.08);
+  color: var(--color-accent-strong);
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 800;
+  line-height: 1;
+}
+
+.form-info-button:hover,
+.form-info-button:focus-visible,
+.form-info-button[aria-expanded="true"] {
+  border-color: rgba(36, 120, 212, 0.5);
+  background: rgba(36, 120, 212, 0.14);
+  outline: none;
 }
 
 .form-field input,
@@ -1168,9 +1220,39 @@ h2 {
   line-height: 1.35;
 }
 
+.form-info-popover {
+  position: absolute;
+  z-index: 20;
+  top: 28px;
+  right: 0;
+  width: min(320px, calc(100vw - 48px));
+  border: 1px solid rgba(36, 120, 212, 0.16);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.98);
+  box-shadow: 0 16px 36px rgba(25, 39, 52, 0.16);
+  color: var(--color-ink-muted);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.4;
+  padding: 10px 12px;
+}
+
+.form-info-popover code {
+  display: block;
+  margin-top: 6px;
+  color: var(--color-ink);
+  font-size: 11px;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
 .form-field input::placeholder,
 .form-field textarea::placeholder {
   color: rgba(77, 89, 97, 0.58);
+}
+
+.logql-query-input::placeholder {
+  font-style: italic;
 }
 
 .form-field--query {
@@ -1503,7 +1585,18 @@ h2 {
   color: var(--color-success);
 }
 
-.incident-resolve-button:disabled {
+.incident-resolve-button--resolved,
+.incident-resolve-button--resolved:disabled,
+.icon-action.incident-resolve-button--resolved:disabled {
+  border-color: rgba(15, 153, 95, 0.44);
+  background: rgba(15, 153, 95, 0.95);
+  box-shadow: 0 8px 18px rgba(15, 153, 95, 0.2);
+  color: #ffffff;
+  cursor: default;
+  opacity: 1;
+}
+
+.incident-resolve-button:disabled:not(.incident-resolve-button--resolved) {
   cursor: default;
   opacity: 0.5;
 }
@@ -2455,6 +2548,17 @@ h2 {
   padding: 0 12px;
 }
 
+.connection-row--loki {
+  grid-template-columns:
+    minmax(190px, 1.1fr)
+    minmax(260px, 1.45fr)
+    minmax(130px, 0.75fr)
+    minmax(90px, 0.55fr)
+    minmax(120px, 0.65fr)
+    auto;
+  gap: 10px;
+}
+
 .connection-row:first-child {
   border-top: 0;
 }
@@ -2480,6 +2584,43 @@ h2 {
   font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.connection-query {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--color-ink);
+  font-size: 12px;
+  font-weight: 650;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.connection-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.connection-edit-form {
+  display: grid;
+  grid-template-columns: minmax(260px, 1.4fr) minmax(180px, 0.9fr) auto;
+  gap: 10px;
+  align-items: start;
+  border-top: 1px solid var(--color-border-muted);
+  background: rgba(36, 120, 212, 0.04);
+  padding: 12px;
+}
+
+.connection-edit-actions {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  justify-content: flex-end;
+  margin-top: 24px;
+}
+
+.connection-edit-error {
+  grid-column: 1 / -1;
 }
 
 .diagnostic-table {
@@ -2955,6 +3096,12 @@ h2 {
   padding: 8px 12px;
 }
 
+.button-compact {
+  min-height: 32px;
+  padding: 7px 12px;
+  font-size: 12px;
+}
+
 .button-primary {
   border-color: rgba(255, 217, 54, 0.72);
   background: var(--color-accent-energy);
@@ -3048,6 +3195,7 @@ h2 {
   .workflow-state-strip,
   .connection-form,
   .connection-row,
+  .connection-edit-form,
   .detection-controls,
   .detection-result-summary,
     .detection-result-groups,

@@ -2,6 +2,7 @@ from datetime import datetime
 from typing import Literal
 
 from app.schemas.common import OrmModel
+from app.schemas.connections import LokiDetectionMode
 from app.schemas.deliveries import TicketProvider
 from app.schemas.runtime import RuntimeStatusResponse
 
@@ -25,6 +26,7 @@ class SetupLokiConnectionStatus(OrmModel):
     provider: str
     base_url: str
     default_query: str
+    default_detection_mode: LokiDetectionMode
     environment: str
     connection_status: str
     created_at: datetime

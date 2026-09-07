@@ -36,10 +36,6 @@ const commitUrl = computed(() => {
   return `${repositoryUrl.value}/commit/${encodeURIComponent(latestSnapshot.value.commit_sha)}`
 })
 
-const canRequestSync = computed(
-  () => Boolean(repository.value?.id) && !setupState.isPending.value && !syncState.isPending.value
-)
-
 const pageTone = computed<StatusTone>(() => {
   if (setupState.isError.value || syncState.isError.value) {
     return 'danger'
@@ -86,6 +82,39 @@ const syncJobDisplay = computed(() => {
     }
   }
   return null
+})
+
+const isRepositorySyncActive = computed(() =>
+  ['queued', 'running'].includes(syncJobDisplay.value?.status ?? '')
+)
+
+const canRequestSync = computed(
+  () =>
+    Boolean(repository.value?.id) &&
+    !setupState.isPending.value &&
+    !syncState.isPending.value &&
+    !isRepositorySyncActive.value
+)
+
+const syncButtonLabel = computed(() => {
+  const status = syncJobDisplay.value?.status
+
+  if (syncState.isPending.value) {
+    return 'Queueing sync'
+  }
+  if (!repository.value) {
+    return 'Configure repository'
+  }
+  if (status === 'queued' || status === 'running') {
+    return 'Syncing'
+  }
+  if (status === 'failed' || status === 'cancelled') {
+    return 'Retry sync'
+  }
+  if (latestSnapshot.value?.status === 'completed') {
+    return 'Sync latest changes'
+  }
+  return 'Sync repository'
 })
 
 const syncTimelineItems = computed<SyncTimelineStep[]>(() => {
@@ -219,12 +248,12 @@ onMounted(() => {
           Refresh
         </button>
         <button
-          class="button-primary"
+          class="button-primary repository-sync-button"
           type="button"
           :disabled="!canRequestSync"
           @click="requestSync"
         >
-          {{ syncState.isPending.value ? 'Queueing' : 'Re-sync' }}
+          {{ syncButtonLabel }}
         </button>
       </div>
     </header>

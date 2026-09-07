@@ -485,6 +485,7 @@ onMounted(() => {
             <span class="incident-action-cell" role="cell">
               <button
                 class="icon-action incident-resolve-button"
+                :class="{ 'incident-resolve-button--resolved': isIncidentResolved(incident) }"
                 type="button"
                 :disabled="isIncidentResolved(incident) || isResolvingIncident(incident.id)"
                 :title="isIncidentResolved(incident) ? 'Resolved' : 'Resolve incident'"

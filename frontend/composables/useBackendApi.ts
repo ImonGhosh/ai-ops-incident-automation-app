@@ -11,6 +11,7 @@ import type {
   IncidentResponse,
   JobResponse,
   LokiConnectionCreate,
+  LokiConnectionDefaultsUpdate,
   LokiConnectionResponse,
   LokiIncidentDetectionRequest,
   LokiIncidentDetectionResponse,
@@ -82,6 +83,17 @@ export function useBackendApi() {
     getLokiConnection: (connectionId: string) =>
       client.request<LokiConnectionResponse>(
         `/api/v1/connections/loki/${encodePathSegment(connectionId)}`
+      ),
+    updateLokiConnectionDefaults: (
+      connectionId: string,
+      payload: LokiConnectionDefaultsUpdate
+    ) =>
+      client.request<LokiConnectionResponse, LokiConnectionDefaultsUpdate>(
+        `/api/v1/connections/loki/${encodePathSegment(connectionId)}/defaults`,
+        {
+          method: 'PATCH',
+          body: payload
+        }
       ),
 
     requestRepoSync: (repoId: string) =>

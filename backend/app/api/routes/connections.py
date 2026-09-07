@@ -7,6 +7,7 @@ from app.schemas.connections import (
     GitHubConnectionCreate,
     GitHubConnectionResponse,
     LokiConnectionCreate,
+    LokiConnectionDefaultsUpdate,
     LokiConnectionResponse,
 )
 from app.services.connection_service import (
@@ -16,6 +17,7 @@ from app.services.connection_service import (
     get_loki_connection,
     list_github_connections,
     list_loki_connections,
+    update_loki_connection_defaults,
 )
 from app.services.github_validation_service import (
     GitHubValidationError,
@@ -108,6 +110,31 @@ def get_loki_connection_endpoint(
     if connection is None:
         raise _not_found("Loki connection")
     return connection
+
+
+@router.patch("/loki/{connection_id}/defaults", response_model=LokiConnectionResponse)
+def update_loki_connection_defaults_endpoint(
+    connection_id: str,
+    payload: LokiConnectionDefaultsUpdate,
+    db: Session = Depends(get_db),
+) -> LokiConnectionResponse:
+    connection = get_loki_connection(db, connection_id)
+    if connection is None:
+        raise _not_found("Loki connection")
+
+    validation_payload = LokiConnectionCreate(
+        name=connection.name,
+        base_url=connection.base_url,
+        default_query=payload.default_query,
+        default_detection_mode=payload.default_detection_mode,
+        environment=connection.environment,
+    )
+    try:
+        validate_loki_connection(validation_payload)
+    except LokiValidationError as exc:
+        raise _validation_error(exc) from exc
+
+    return update_loki_connection_defaults(db, connection, payload)
 
 
 def _validation_error(exc: GitHubValidationError | LokiValidationError) -> HTTPException:

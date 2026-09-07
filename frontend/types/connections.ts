@@ -1,4 +1,5 @@
 import type { ISODateTime } from './common'
+import type { LokiDetectionMode } from './incidentDetection'
 
 export type GitHubConnectionCreate = {
   name: string
@@ -24,7 +25,13 @@ export type LokiConnectionCreate = {
   name: string
   base_url: string
   default_query: string
+  default_detection_mode?: LokiDetectionMode
   environment?: string
+}
+
+export type LokiConnectionDefaultsUpdate = {
+  default_query: string
+  default_detection_mode: LokiDetectionMode
 }
 
 export type LokiConnectionResponse = {
@@ -33,6 +40,7 @@ export type LokiConnectionResponse = {
   provider: string
   base_url: string
   default_query: string
+  default_detection_mode: LokiDetectionMode
   environment: string
   connection_status: string
   created_at: ISODateTime

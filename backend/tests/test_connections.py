@@ -9,8 +9,13 @@ from app.api.routes.connections import (
     get_loki_connection_endpoint,
     list_github_connections_endpoint,
     list_loki_connections_endpoint,
+    update_loki_connection_defaults_endpoint,
 )
-from app.schemas.connections import GitHubConnectionCreate, LokiConnectionCreate
+from app.schemas.connections import (
+    GitHubConnectionCreate,
+    LokiConnectionCreate,
+    LokiConnectionDefaultsUpdate,
+)
 from app.services.github_validation_service import GitHubValidationError
 from app.services.loki_validation_service import LokiValidationError
 
@@ -90,6 +95,7 @@ def test_loki_connection_can_be_created_listed_and_retrieved(db_session, monkeyp
             name="Local Loki",
             base_url="http://localhost:3100",
             default_query='demo-order-service',
+            default_detection_mode="query_only",
             environment="local",
         ),
         db=db_session,
@@ -99,9 +105,99 @@ def test_loki_connection_can_be_created_listed_and_retrieved(db_session, monkeyp
     retrieved = get_loki_connection_endpoint(created.id, db=db_session)
 
     assert created.provider == "loki"
+    assert created.default_detection_mode == "query_only"
     assert created.connection_status == "configured"
     assert [connection.id for connection in listed] == [created.id]
+    assert listed[0].default_detection_mode == "query_only"
     assert retrieved.id == created.id
+    assert retrieved.default_detection_mode == "query_only"
+
+
+def test_loki_connection_defaults_to_failure_detection_mode(db_session, monkeypatch):
+    monkeypatch.setattr(
+        connection_routes,
+        "validate_loki_connection",
+        lambda payload: None,
+    )
+
+    created = create_loki_connection_endpoint(
+        LokiConnectionCreate(
+            name="Local Loki",
+            base_url="http://localhost:3100",
+            default_query='{service="demo-order-service"}',
+            environment="local",
+        ),
+        db=db_session,
+    )
+
+    assert created.default_detection_mode == "query_plus_heuristics"
+
+
+def test_loki_connection_defaults_can_be_updated(db_session, monkeypatch):
+    validation_payloads = []
+
+    def capture_validation(payload):
+        validation_payloads.append(payload)
+
+    monkeypatch.setattr(
+        connection_routes,
+        "validate_loki_connection",
+        capture_validation,
+    )
+
+    created = create_loki_connection_endpoint(
+        LokiConnectionCreate(
+            name="Local Loki",
+            base_url="http://localhost:3100",
+            default_query='{service="demo-order-service"}',
+            default_detection_mode="query_plus_heuristics",
+            environment="local",
+        ),
+        db=db_session,
+    )
+
+    updated = update_loki_connection_defaults_endpoint(
+        created.id,
+        LokiConnectionDefaultsUpdate(
+            default_query='{service="demo-order-service", environment="local"}',
+            default_detection_mode="query_only",
+        ),
+        db=db_session,
+    )
+
+    assert updated.id == created.id
+    assert updated.name == "Local Loki"
+    assert updated.base_url == "http://localhost:3100/"
+    assert updated.environment == "local"
+    assert updated.default_query == (
+        '{service="demo-order-service", environment="local"}'
+    )
+    assert updated.default_detection_mode == "query_only"
+    assert len(validation_payloads) == 2
+    assert validation_payloads[-1].base_url.unicode_string() == "http://localhost:3100/"
+    assert validation_payloads[-1].default_query == (
+        '{service="demo-order-service", environment="local"}'
+    )
+
+
+def test_loki_connection_defaults_update_returns_404(db_session, monkeypatch):
+    monkeypatch.setattr(
+        connection_routes,
+        "validate_loki_connection",
+        lambda payload: None,
+    )
+
+    with pytest.raises(HTTPException) as error:
+        update_loki_connection_defaults_endpoint(
+            "missing-loki",
+            LokiConnectionDefaultsUpdate(
+                default_query='{service="demo-order-service"}',
+                default_detection_mode="query_only",
+            ),
+            db=db_session,
+        )
+
+    assert error.value.status_code == 404
 
 
 def test_loki_create_returns_validation_error(db_session, monkeypatch):

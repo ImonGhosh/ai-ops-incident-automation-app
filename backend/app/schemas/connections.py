@@ -1,8 +1,12 @@
 from datetime import datetime
+from typing import Literal
 
 from pydantic import Field, HttpUrl
 
 from app.schemas.common import OrmModel
+
+LokiDetectionMode = Literal["query_only", "query_plus_heuristics"]
+DEFAULT_LOKI_DETECTION_MODE: LokiDetectionMode = "query_plus_heuristics"
 
 
 class GitHubConnectionCreate(OrmModel):
@@ -29,7 +33,13 @@ class LokiConnectionCreate(OrmModel):
     name: str = Field(min_length=1, max_length=200)
     base_url: HttpUrl
     default_query: str = Field(min_length=1)
+    default_detection_mode: LokiDetectionMode = DEFAULT_LOKI_DETECTION_MODE
     environment: str = Field(default="local", min_length=1, max_length=100)
+
+
+class LokiConnectionDefaultsUpdate(OrmModel):
+    default_query: str = Field(min_length=1)
+    default_detection_mode: LokiDetectionMode
 
 
 class LokiConnectionResponse(OrmModel):
@@ -38,8 +48,8 @@ class LokiConnectionResponse(OrmModel):
     provider: str
     base_url: str
     default_query: str
+    default_detection_mode: LokiDetectionMode
     environment: str
     connection_status: str
     created_at: datetime
     updated_at: datetime
-

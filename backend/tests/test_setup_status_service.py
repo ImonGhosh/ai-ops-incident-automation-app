@@ -68,6 +68,7 @@ def test_setup_status_reports_ready_local_workflow(db_session, tmp_path):
             name="Local Loki",
             base_url="http://localhost:3100",
             default_query='{app="orders"}',
+            default_detection_mode="query_only",
             environment="local",
         ),
     )
@@ -117,6 +118,7 @@ def test_setup_status_reports_ready_local_workflow(db_session, tmp_path):
     assert status.repository.last_sync_job_id == job.id
     assert status.loki is not None
     assert status.loki.id == loki.id
+    assert status.loki.default_detection_mode == "query_only"
     assert status.latest_repo_sync_job is not None
     assert status.latest_repo_sync_job.status == "completed"
     assert status.latest_repository_snapshot is not None

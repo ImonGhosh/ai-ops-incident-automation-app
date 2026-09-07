@@ -2,7 +2,11 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.db.models import LogSourceConnection, RepositoryConnection
-from app.schemas.connections import GitHubConnectionCreate, LokiConnectionCreate
+from app.schemas.connections import (
+    GitHubConnectionCreate,
+    LokiConnectionCreate,
+    LokiConnectionDefaultsUpdate,
+)
 
 
 def create_github_connection(
@@ -43,6 +47,7 @@ def create_loki_connection(
         name=payload.name,
         base_url=str(payload.base_url),
         default_query=payload.default_query,
+        default_detection_mode=payload.default_detection_mode,
         environment=payload.environment,
     )
     db.add(connection)
@@ -62,3 +67,15 @@ def get_loki_connection(
 ) -> LogSourceConnection | None:
     return db.get(LogSourceConnection, connection_id)
 
+
+def update_loki_connection_defaults(
+    db: Session,
+    connection: LogSourceConnection,
+    payload: LokiConnectionDefaultsUpdate,
+) -> LogSourceConnection:
+    connection.default_query = payload.default_query
+    connection.default_detection_mode = payload.default_detection_mode
+    db.add(connection)
+    db.commit()
+    db.refresh(connection)
+    return connection

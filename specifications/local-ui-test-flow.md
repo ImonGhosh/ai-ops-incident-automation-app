@@ -1,6 +1,6 @@
-# Phase 8 Local UI End-To-End Test
+# Local UI End-To-End Test
 
-This is a compact runbook for testing the Phase 8 Nuxt dashboard against the local FastAPI backend, SQLite runtime, Grafana Cloud Loki, the demo order service, and terminal-run workers.
+This is a compact runbook for testing the Nuxt dashboard against the local FastAPI backend, SQLite runtime, Grafana Cloud Loki, the demo order service, and terminal-run workers.
 
 The UI must remain runtime-agnostic. Workers are started manually in terminals for this local test, but the product UI should present them only as background processing.
 

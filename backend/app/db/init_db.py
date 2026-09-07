@@ -25,6 +25,7 @@ def init_db() -> None:
     ensure_sqlite_agent_runs_tool_calls_column()
     ensure_sqlite_delivery_records_columns()
     ensure_sqlite_incidents_resolved_at_column()
+    ensure_sqlite_log_source_default_detection_mode_column()
 
 
 def ensure_sqlite_agent_runs_tool_calls_column() -> None:
@@ -105,3 +106,28 @@ def ensure_sqlite_incidents_resolved_at_column() -> None:
 
     with engine.begin() as connection:
         connection.execute(text("ALTER TABLE incidents ADD COLUMN resolved_at DATETIME"))
+
+
+def ensure_sqlite_log_source_default_detection_mode_column() -> None:
+    if engine.dialect.name != "sqlite":
+        return
+
+    inspector = inspect(engine)
+    if "log_source_connections" not in inspector.get_table_names():
+        return
+
+    column_names = {
+        column["name"]
+        for column in inspector.get_columns("log_source_connections")
+    }
+    if "default_detection_mode" in column_names:
+        return
+
+    with engine.begin() as connection:
+        connection.execute(
+            text(
+                "ALTER TABLE log_source_connections "
+                "ADD COLUMN default_detection_mode VARCHAR(50) "
+                "NOT NULL DEFAULT 'query_plus_heuristics'"
+            )
+        )

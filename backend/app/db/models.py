@@ -61,6 +61,11 @@ class LogSourceConnection(TimestampMixin, Base):
     provider: Mapped[str] = mapped_column(String(50), default="loki", nullable=False)
     base_url: Mapped[str] = mapped_column(String(500), nullable=False)
     default_query: Mapped[str] = mapped_column(Text, nullable=False)
+    default_detection_mode: Mapped[str] = mapped_column(
+        String(50),
+        default="query_plus_heuristics",
+        nullable=False,
+    )
     environment: Mapped[str] = mapped_column(String(100), default="local", nullable=False)
     connection_status: Mapped[str] = mapped_column(
         String(50),

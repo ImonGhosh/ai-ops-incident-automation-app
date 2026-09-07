@@ -1,5 +1,6 @@
 import type { ISODateTime } from './common'
 import type { TicketProvider } from './deliveries'
+import type { LokiDetectionMode } from './incidentDetection'
 import type { RuntimeStatusResponse } from './runtime'
 
 export type SetupGitHubConnectionStatus = {
@@ -21,6 +22,7 @@ export type SetupLokiConnectionStatus = {
   provider: string
   base_url: string
   default_query: string
+  default_detection_mode: LokiDetectionMode
   environment: string
   connection_status: string
   created_at: ISODateTime

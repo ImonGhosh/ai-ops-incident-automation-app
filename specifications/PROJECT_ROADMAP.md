@@ -37,15 +37,15 @@ Nuxt/Vue TypeScript static dashboard on Cloudflare Pages
 
 ## Current Project Status
 
-Phase 1, Phase 2, Phase 3, Phase 4, Phase 5, Phase 6, Phase 7, and Phase 8 are complete.
+Phase 1, Phase 2, Phase 3, Phase 4, Phase 5, Phase 6, Phase 7, Phase 8, and Phase 8.1 are complete.
 
 The project has a controlled demo application at `demo_order_service/`. The demo app can emit normal logs and intentionally injected error messages. These logs are already shipped through Grafana Alloy to Grafana Cloud Loki, which gives the project a stable and repeatable incident signal for development and testing.
 
 The project also now has a backend control plane under `ai-ops-incident-automation-app/backend/`. The backend runs locally with FastAPI, uses SQLite for persistence, creates required runtime directories, defines the core database models, exposes connection/job/incident/delivery APIs, includes queue adapters with typed message contracts, syncs repositories into local snapshots, safely inspects repository snapshots, queries Grafana Cloud Loki, detects incidents from Loki logs, stores raw log evidence, deduplicates incidents by fingerprint, queues analysis jobs for new incidents, processes those jobs through a local PydanticAI agent runtime, and delivers completed analysis output through retry-safe Slack and ticket flows.
 
-The completed Phase 6-8 milestone added fake/test delivery adapters, real development Slack delivery, GitHub Issues ticket creation, durable delivery records, idempotency, worker/API delivery entry points, dashboard-ready delivery state on incident responses, and a polished Nuxt/Vue TypeScript desktop dashboard for local workflow testing. The system has been manually validated against a real development Slack channel and a real GitHub issue target.
+The completed Phase 6-8.1 milestone added fake/test delivery adapters, real development Slack delivery, GitHub Issues ticket creation, durable delivery records, idempotency, worker/API delivery entry points, dashboard-ready delivery state on incident responses, a polished Nuxt/Vue TypeScript desktop dashboard for local workflow testing, automatic repository commit watching, and continuous local repository sync worker support. The system has been manually validated against a real development Slack channel and a real GitHub issue target.
 
-The next priority is Phase 8.1: add automatic repository sync triggering when new Git commits are detected. Phase 9 will then add authentication, tenancy, and backend-owned UI-driven integration authorization before the backend is deployed remotely.
+The next priority is Phase 9: add authentication, tenancy, and backend-owned UI-driven integration authorization before the backend is deployed remotely.
 
 Local development should continue proving the full behavior using:
 
@@ -667,6 +667,8 @@ Phase 8 also added support for resolving incidents, normalizing severity/status 
 
 ## Phase 8.1: Automatic Repository Sync Trigger
 
+**Status: Complete**
+
 Add a focused worker capability that keeps the configured repository snapshot current when new Git commits are detected. This phase bridges the completed local dashboard workflow and the later production authorization/deployment phases by removing the need for users to manually re-sync after every repository change.
 
 For now, the application supports one active repository connection. Multi-repository watching is intentionally deferred until project/tenant scoping is introduced later.
@@ -704,11 +706,29 @@ The dashboard should continue to treat repository sync as background automation.
 
 ### Expected Outcome
 
-When a configured repository receives a new commit on its tracked branch, the application detects the change and queues a repository sync automatically. The latest repository snapshot is updated without requiring the user to press `Re-sync`, and the existing Repository screen reflects the resulting sync state.
+When a configured repository receives a new commit on its tracked branch, the application detects the change and queues a repository sync automatically. The latest repository snapshot is updated without requiring the user to press the manual sync button, and the existing Repository screen reflects the resulting sync state.
+
+### Completed Outcome
+
+Phase 8.1 completed the local automatic repository freshness loop:
+
+- Added safe Git branch validation and remote branch head lookup for detecting the latest configured branch commit.
+- Added a repository commit watcher service that resolves the single active repository, compares the latest remote head with the latest completed snapshot, treats missing snapshots as requiring sync, no-ops when already current, and prevents duplicate queued/running sync jobs.
+- Added watcher metadata to auto-created repository sync job payloads while preserving the existing `repo_sync` job type and `repo.sync.requested` queue message contract.
+- Added a terminal-driven `app.workers.repository_commit_watcher` worker with one-shot mode, polling interval controls, optional repository ID override for testing, graceful shutdown, and structured local output.
+- Extended the existing repository sync worker with continuous polling mode so queued repository sync jobs can be processed without manually passing each job ID.
+- Updated local documentation and UI testing notes with repository commit watcher and continuous sync worker commands.
+- Improved the Code Repository screen with a more prominent state-based sync button label instead of `Re-sync`.
+- Improved Incident Queue resolved-state visibility with a green resolved action treatment.
+- Improved Log Setup defaults by storing default scan mode, showing/editing default query and scan mode on the setup record, and using the saved defaults in Manual Log Detection.
+
+Verification covered focused backend tests for Git client behavior, commit watcher service behavior, commit watcher worker behavior, and repo sync worker continuous mode, plus frontend typechecking for the related dashboard updates.
 
 ## Phase 9: Authentication, Tenancy, And UI-Driven Authorization
 
-Add the security and connection lifecycle layer required before the backend is deployed as a remotely reachable production service. This phase follows the automatic repository sync trigger work and turns local `.env`-driven setup into backend-owned UI-driven authorization flows wherever possible.
+Add the security, tenancy, and connection lifecycle layer required before the backend is deployed as a remotely reachable production service. This phase follows the automatic repository sync trigger work and turns local `.env`-driven setup into backend-owned UI-driven authorization flows wherever possible.
+
+Phase 9 should define application ownership boundaries before production infrastructure is introduced. The goal is to make every important resource belong to an authenticated user, workspace, or project, and to prepare the data model for migration from local SQLite to AWS Aurora in Phase 10.
 
 ### Goals
 
@@ -736,17 +756,20 @@ Add the security and connection lifecycle layer required before the backend is d
   - Slack OAuth for workspace/app installation
   - provider-native OAuth for Jira or Linear when added
 - Support Loki/Grafana setup through the safest available provider flow. If API tokens are required, submit them through backend APIs, store them securely, and return only masked status to the UI.
-- Move production secrets to AWS Secrets Manager or encrypted managed storage references.
+- Define the production secret reference model for GitHub, Loki/Grafana, Slack, and ticketing credentials.
+- Prepare the persistence model for AWS Aurora by replacing local-only assumptions with migration-ready project-scoped tables.
 - Keep local development support for `.env`-based credentials and fake delivery modes.
 - Add connection reset behavior for local/project cleanup when replacing foundational repo or Loki configuration.
 
 ### Expected Outcome
 
-Users can sign in, manage project-scoped connections from the UI, and safely authorize GitHub, Loki/Grafana, Slack, and ticketing integrations without exposing raw credentials to the frontend. The backend enforces tenant/project boundaries before deployment.
+Users can sign in, manage project-scoped connections from the UI, and safely authorize GitHub, Loki/Grafana, Slack, and ticketing integrations without exposing raw credentials to the frontend. The backend enforces tenant/project boundaries and the data model is ready to move to AWS Aurora during deployment.
 
 ## Phase 10: AWS Foundation And Backend Deployment
 
-Deploy the authenticated backend control plane while keeping the architecture close to what was proven locally.
+Deploy the authenticated backend control plane and the shared AWS foundation that all later production workers depend on.
+
+This phase provisions the durable production runtime: API Gateway, Lambda, SQS, Secrets Manager, AWS Aurora, IAM, networking, and environment configuration. It should deploy enough infrastructure for the backend to create jobs and persist project-scoped state, but the full production automation loop across all workers is completed in Phase 12.
 
 ### Goals
 
@@ -754,12 +777,15 @@ Deploy the authenticated backend control plane while keeping the architecture cl
 - Deploy FastAPI to AWS Lambda behind API Gateway.
 - Configure SQS in AWS.
 - Move production secrets to AWS Secrets Manager.
-- Choose the first managed database option.
-- Deploy schema migrations.
+- Use AWS Aurora as the production database.
+- Add production database connection management suitable for Lambda and Aurora.
+- Deploy schema migrations from the project-scoped Phase 9 model into Aurora.
+- Configure networking required for Lambda-to-Aurora access.
 - Configure IAM least-privilege access.
 - Configure backend authentication middleware and CORS for deployed dashboard origins.
 - Add deployment configuration and environment separation.
-- Verify health, auth, and API smoke tests after deployment.
+- Add deployment outputs needed by the frontend and worker phases.
+- Verify deployed health, auth, database, secrets, and queue smoke tests.
 
 ### Production Control Plane Shape
 
@@ -768,29 +794,33 @@ Nuxt static dashboard or API client
   -> API Gateway
       -> FastAPI Lambda with Mangum
           -> Clerk token validation and project authorization
-          -> managed database
+          -> AWS Aurora
           -> SQS
           -> Secrets Manager
 ```
 
 ### Expected Outcome
 
-The deployed backend can authenticate users, enforce project-scoped authorization, accept configuration, create jobs, read/write persistent state, and enqueue work through AWS SQS.
+The deployed backend can authenticate users, enforce project-scoped authorization, accept configuration, read/write persistent state in AWS Aurora, resolve secrets through AWS Secrets Manager, and enqueue work through AWS SQS. Production workers are not yet fully automated, but the infrastructure they need exists.
 
 ## Phase 11: Cloud Repository Storage And AWS AgentCore Runtime
 
-Move repository access and agent execution from local runtime to AWS-managed infrastructure.
+Move repository snapshot storage and agent execution from local filesystem/runtime to AWS-managed infrastructure.
+
+This phase focuses on the analysis execution environment, not the complete production event automation loop. Repository snapshots must become accessible to the deployed analysis runtime, and the local agent runtime contract must be preserved while adding AWS AgentCore support.
 
 ### Goals
 
 - Create cloud repository storage using Amazon EFS or S3 Files.
 - Define mount paths and workspace conventions for AgentCore.
-- Add a repo sync worker that writes repository snapshots to the cloud workspace.
+- Adapt repository sync output so snapshots can be written to and resolved from the selected cloud workspace.
 - Implement `AWSAgentCoreRuntime`.
 - Pass incident payloads, repo snapshot references, and log evidence to AgentCore.
 - Ensure AgentCore has only the tools and filesystem access it needs.
+- Preserve guarded repository tools for list/read/search/inspect behavior against cloud-backed snapshots.
 - Store agent run traces, outputs, and errors.
 - Compare AWS AgentCore output with local agent output on the same test incidents.
+- Keep local runtime support available for development and regression testing.
 
 ### Cloud Workspace Shape
 
@@ -802,24 +832,32 @@ Move repository access and agent execution from local runtime to AWS-managed inf
 
 ### Expected Outcome
 
-The same analysis contract that worked locally now runs through AWS AgentCore against cloud-mounted repository context.
+The same analysis contract that worked locally now runs through AWS AgentCore against cloud-backed repository context, with project-scoped incident evidence and repository snapshots available to the agent runtime.
 
-## Phase 12: Production Loki Triggering And Incident Automation
+## Phase 12: Production Workers, Triggers, And Incident Automation
 
-Move log detection from local polling/manual trigger toward production-style triggering.
+Move the local terminal-driven workers and manual trigger workflow into production-grade automation.
+
+Phase 10 provides the AWS foundation. Phase 11 provides cloud repository storage and AgentCore execution. Phase 12 wires the full asynchronous workflow together with production triggers, deployed worker configuration, retries, dead-letter handling, and observability.
 
 ### Goals
 
 - Keep manual trigger and manual detection endpoints for debugging and support use.
-- Add Grafana alert webhook ingestion or another production trigger path.
-- Support Loki query lookup around alert timestamps.
+- Add Grafana/Loki alert webhook ingestion, scheduled Loki polling, or another production log trigger path.
+- Support Loki query lookup around alert timestamps and bounded windows.
 - Bound the log time window to avoid excessive queries.
 - Add incident deduplication and suppression windows.
 - Add severity mapping rules.
-- Add retry and dead-letter handling for failed jobs.
-- Ensure trigger paths preserve project scoping and authorization boundaries.
+- Deploy and configure the production repository commit watcher trigger or schedule.
+- Deploy and configure the production repository sync worker.
+- Deploy and configure the production incident analysis worker using AWS AgentCore.
+- Deploy and configure the production incident delivery worker for Slack and ticketing.
+- Define worker concurrency, timeout, retry, and idempotency behavior for each job type.
+- Add dead-letter queues or equivalent failure capture for failed worker jobs.
+- Add worker observability for queue depth, job age, failures, retry counts, and delivery outcomes.
+- Ensure all trigger and worker paths preserve project scoping and authorization boundaries.
 
-### Preferred Production Trigger Shape
+### Preferred Production Automation Shape
 
 ```text
 Grafana/Loki alert
@@ -829,25 +867,33 @@ Grafana/Loki alert
   -> AgentCore analysis
   -> Slack and ticket delivery
   -> dashboard update
+
+GitHub commit event or scheduled repository watcher
+  -> detect newer configured branch head
+  -> enqueue SQS repository sync job
+  -> update cloud repository snapshot
+  -> analysis jobs use the latest available snapshot
 ```
 
 ### Expected Outcome
 
-Production-style alerts can trigger the same analysis and notification workflow that was proven locally.
+Production triggers and deployed workers can run the same end-to-end automation proven locally: repository freshness, Loki incident detection, AgentCore analysis, Slack/ticket delivery, retries, and dashboard state updates.
 
 ## Phase 13: Nuxt Static Dashboard Against Deployed Backend
 
-Deploy the Nuxt dashboard as a static site on Cloudflare Pages and validate it against the deployed authenticated backend through API Gateway.
+Deploy the existing Nuxt dashboard as a static site on Cloudflare Pages and validate it against the deployed authenticated AWS backend through API Gateway.
+
+This phase should stay focused on frontend hosting, environment wiring, authentication flow behavior, CORS, and deployed smoke testing. New backend capabilities and new workflow automation belong in earlier backend/worker phases or later hardening phases.
 
 ### Goals
 
 - Configure Nuxt production API base URL to the deployed API Gateway URL or custom backend API domain.
 - Build the Nuxt app as static frontend assets.
 - Deploy the static frontend to Cloudflare Pages.
-- Configure Cloudflare Pages environment variables for each environment.
+- Configure Cloudflare Pages environment variables for development, staging, preview, and production deployments.
 - Configure custom domain and HTTPS for the dashboard if needed.
 - Configure FastAPI CORS to allow the Cloudflare Pages domain and local development origins.
-- Confirm Clerk authentication works from the Cloudflare-hosted dashboard.
+- Confirm Clerk authentication and route/session behavior works from the Cloudflare-hosted dashboard.
 - Confirm API Gateway routes are reachable from the Cloudflare-hosted dashboard with authenticated requests.
 - Test setup and authorization flows against the deployed backend.
 - Test repository connection and sync status.
@@ -857,14 +903,17 @@ Deploy the Nuxt dashboard as a static site on Cloudflare Pages and validate it a
 - Confirm incident state transitions are visible from the desktop browser.
 - Confirm direct browser refresh works for dashboard routes.
 - Confirm preview deployments can point at development/staging API URLs.
+- Add deployed frontend smoke checks for login, setup status, repository status, incident list, incident detail, and metrics pages.
 
 ### Expected Outcome
 
-The Cloudflare Pages-hosted Nuxt dashboard can operate against the deployed AWS backend through API Gateway with authentication and project-scoped authorization.
+The Cloudflare Pages-hosted Nuxt dashboard can operate against the deployed AWS backend through API Gateway with authentication, project-scoped authorization, correct environment configuration, and reliable browser routing.
 
 ## Phase 14: Production Hardening
 
-Prepare the system for safer real-world use beyond the controlled demo.
+Prepare the deployed system for safer real-world use beyond the controlled demo.
+
+This phase hardens already implemented capabilities for production scale and operational reliability. It should not reintroduce features already completed locally, such as basic incident resolution or local delivery idempotency, except where they need stronger production controls.
 
 ### Goals
 
@@ -872,29 +921,35 @@ Prepare the system for safer real-world use beyond the controlled demo.
 - Add rate limits and payload limits.
 - Add data retention policies for logs, repo snapshots, and agent outputs.
 - Add PII/secrets redaction for logs and repository context.
-- Add monitoring and alerts for the incident automation system itself.
+- Add Aurora backup, restore, migration rollback, and connection-pool validation.
+- Add monitoring, alerts, and dashboards for the incident automation system itself.
+- Add production worker SLOs for queue latency, processing latency, failure rate, and delivery success.
 - Add cost controls for model and AgentCore usage.
+- Add security review coverage for auth, tenant isolation, webhook validation, secrets, and repository access.
 - Add stronger RAG/agent evaluation gates before enabling high-impact automation.
-- Add broader incident lifecycle controls such as acknowledge, assign, suppress, reopen, and resolve if needed.
+- Add operational runbooks for failed workers, stuck jobs, failed deliveries, invalid credentials, and Aurora connectivity failures.
+- Add broader incident lifecycle controls such as acknowledge, assign, suppress, and reopen if needed.
 
 ### Expected Outcome
 
-The system becomes safer to run against non-demo repositories and production-like log sources.
+The system becomes safer and more observable to run against non-demo repositories and production log sources, with clearer operational controls, rollback paths, retention policies, and cost/security guardrails.
 
 ## Phase 15: Optional Advanced Capabilities
 
-These are intentionally deferred until the core incident-analysis loop is reliable.
+These are intentionally deferred until the deployed incident-analysis loop is reliable.
+
+Phase 15 should contain optional product and intelligence upgrades, not baseline production readiness. Items that are already implemented locally, such as GitHub issue creation or simple commit freshness, should only appear here when the scope is meaningfully broader.
 
 ### Candidate Enhancements
 
 - Repository indexing and retrieval using vector search.
 - Hybrid code search combining lexical and semantic retrieval.
-- Commit-aware context updates.
+- Commit-aware semantic index updates that refresh embeddings or retrieval metadata when repository snapshots change.
 - Automatic runbook suggestion.
 - Automatic PR or patch generation behind human approval.
-- GitHub issue creation as an alternative ticketing path.
+- Additional ticketing and incident-management integrations such as Jira, Linear, PagerDuty, ServiceNow, or bidirectional ticket sync.
 - Multi-service incident correlation.
-- LangFuse or equivalent LLM/agent observability.
+- LangFuse or equivalent advanced LLM/agent observability beyond baseline production monitoring.
 - Self-hosted model serving with vLLM if cost, privacy, or control requires it.
 
 ## Local Development Validation Checklist
